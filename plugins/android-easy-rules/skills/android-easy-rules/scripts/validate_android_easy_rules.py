@@ -15,7 +15,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 SKILL_DIR = SCRIPT_DIR.parent
 PLUGIN_SKILLS_DIR = SKILL_DIR.parent
 PACK_DIR = SKILL_DIR / "assets" / "rules-pack"
-EXPECTED_RULES_VERSION = "0.6.16"
+EXPECTED_RULES_VERSION = "0.6.17"
 EXPECTED_RULES_VERSION_MARKER = f"<!-- ANDROID_EASY_RULES_VERSION: {EXPECTED_RULES_VERSION} -->"
 sys.path.insert(0, str(SCRIPT_DIR))
 import import_android_easy_rules as importer  # noqa: E402
@@ -427,6 +427,16 @@ def validate_verification_artifacts() -> None:
     print("Verification artifacts: destination, preservation, dry-run and ignore idempotence passed")
 
 
+def require_next_step_rule(rules: str) -> None:
+    heading = importer.NEXT_STEP_HEADING
+    template = read(PACK_DIR / "root-AGENTS.template.md")
+    section = heading + template.split(heading, 1)[1].split("\n## ", 1)[0].rstrip()
+    require(section in read(PACK_DIR / "global-AGENTS.md"), "next-step rule differs between templates")
+    managed = rules.split(importer.MARKER_START, 1)[1].split(importer.MARKER_END, 1)[0]
+    require(section in managed and rules.count(heading) == 1,
+            "next-step rule must appear exactly once in the managed block")
+
+
 def require_thread_title_rule(root_agents: str) -> None:
     heading = importer.THREAD_TITLE_HEADING
     template = read(PACK_DIR / "root-AGENTS.template.md")
@@ -483,6 +493,7 @@ def validate_fixture_import() -> None:
             require("rtl-layout-rules.md" in route, "new project/module is missing the RTL checkpoint")
         require(read(target / "AGENTS" / "rtl-layout-rules.md") == read(PACK_DIR / "rtl-layout-rules.md"),
                 "imported RTL contract differs from the source pack")
+        require_next_step_rule(root_agents)
         require_thread_title_rule(root_agents)
         for name in ("screenshot-ui-rules.md", "custom-view-chart-rules.md"):
             require((target / "AGENTS" / name).read_bytes() == (PACK_DIR / name).read_bytes(),
@@ -571,6 +582,7 @@ def validate_legacy_marker_upgrade() -> None:
             merged.count(EXPECTED_RULES_VERSION_MARKER) == 1,
             "legacy project did not receive one current version marker",
         )
+        require_next_step_rule(merged)
         require_thread_title_rule(merged)
         app_agents = read(target / "app" / "AGENTS.md")
         business_rules = read(PACK_DIR / "android-app-AGENTS.template.md").split("## 数据与交互一致性\n", 1)[1].split("\n## ", 1)[0].strip()
@@ -717,6 +729,7 @@ def validate_global_rule_sync() -> None:
         )
         for host, (path, heading) in paths.items():
             merged = read(path)
+            require_next_step_rule(merged)
             if path in seeded:
                 require(seeded[path].strip() in merged, f"existing global rules were lost: {path}")
             else:

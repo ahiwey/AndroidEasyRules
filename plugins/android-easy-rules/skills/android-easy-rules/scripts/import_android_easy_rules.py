@@ -14,6 +14,7 @@ MARKER_END = "<!-- ANDROID_EASY_RULES_END -->"
 DELEGATION_HEADING = "## 子代理委派与模型选择"
 GIT_MESSAGE_HEADING = "## Git 提交信息"
 THREAD_TITLE_HEADING = "## Codex 任务收尾命名"
+NEXT_STEP_HEADING = "### 任务收尾与下一步建议"
 LEGACY_DELEGATION_RULE = (
     "- 只有用户明确要求子代理、委派或并行 Agent 工作，且任务存在真正独立、可并行的工作流时才委派；"
     "明确每项委派的输入、输出和完成标准，最终结论由主代理复核。"
@@ -953,7 +954,7 @@ def import_rules(
     root_section = generated_root_section(values)
     has_delegation = f"{DELEGATION_HEADING}\n" in root_template
     title_section = ""
-    for managed_heading in (THREAD_TITLE_HEADING, GIT_MESSAGE_HEADING, DELEGATION_HEADING):
+    for managed_heading in (NEXT_STEP_HEADING, THREAD_TITLE_HEADING, GIT_MESSAGE_HEADING, DELEGATION_HEADING):
         prefix, heading, suffix = root_template.partition(managed_heading + "\n")
         if heading:
             body, next_heading, remaining = suffix.partition("\n## ")
