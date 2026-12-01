@@ -13,6 +13,7 @@ MARKER_START = "<!-- ANDROID_EASY_RULES_START -->"
 MARKER_END = "<!-- ANDROID_EASY_RULES_END -->"
 DELEGATION_HEADING = "## 子代理委派与模型选择"
 GIT_MESSAGE_HEADING = "## Git 提交信息"
+THREAD_TITLE_HEADING = "## Codex 任务收尾命名"
 LEGACY_DELEGATION_RULE = (
     "- 只有用户明确要求子代理、委派或并行 Agent 工作，且任务存在真正独立、可并行的工作流时才委派；"
     "明确每项委派的输入、输出和完成标准，最终结论由主代理复核。"
@@ -98,7 +99,8 @@ def ensure_verification_gitignore(target: Path, dry_run: bool) -> None:
 
 
 def merge_marked_file(path: Path, generated: str, section: str, dry_run: bool,
-                      *, retire_legacy_delegation: bool = False) -> None:
+                      *, retire_legacy_delegation: bool = False,
+                      retire_legacy_title_section: str = "") -> None:
     if not path.exists():
         marked = f"{MARKER_START}\n{section.rstrip()}\n{MARKER_END}"
         write_text(path, generated.rstrip() + "\n\n" + marked + "\n", dry_run)
@@ -112,12 +114,15 @@ def merge_marked_file(path: Path, generated: str, section: str, dry_run: bool,
     )
     existing_marker = pattern.search(original)
     if existing_marker:
+        prefix = original[:existing_marker.start()]
         if retire_legacy_delegation and DELEGATION_HEADING not in existing_marker.group():
             # Only retire the exact pre-marker paragraph shipped in earlier root templates.
-            prefix = original[:existing_marker.start()]
             retired = LEGACY_DELEGATION_CONTEXT.replace(LEGACY_DELEGATION_RULE + "\n", "")
             prefix = prefix.replace(LEGACY_DELEGATION_CONTEXT, retired, 1)
-            original = prefix + original[existing_marker.start():]
+        if retire_legacy_title_section and "<!-- ANDROID_EASY_RULES_VERSION: 0.6.15 -->" in existing_marker.group():
+            # A fresh 0.6.15 import placed this exact section outside the managed block.
+            prefix = prefix.replace(retire_legacy_title_section + "\n\n", "", 1)
+        original = prefix + original[existing_marker.start():]
         merged = pattern.sub(lambda _: marked, original)
     else:
         merged = original.rstrip() + "\n\n" + marked + "\n"
@@ -947,11 +952,15 @@ def import_rules(
     )
     root_section = generated_root_section(values)
     has_delegation = f"{DELEGATION_HEADING}\n" in root_template
-    for managed_heading in (GIT_MESSAGE_HEADING, DELEGATION_HEADING):
+    title_section = ""
+    for managed_heading in (THREAD_TITLE_HEADING, GIT_MESSAGE_HEADING, DELEGATION_HEADING):
         prefix, heading, suffix = root_template.partition(managed_heading + "\n")
         if heading:
             body, next_heading, remaining = suffix.partition("\n## ")
-            root_section += "\n\n" + heading + body.rstrip()
+            section = heading + body.rstrip()
+            root_section += "\n\n" + section
+            if managed_heading == THREAD_TITLE_HEADING:
+                title_section = section
             root_template = prefix.rstrip() + ("\n\n## " + remaining if next_heading else "\n")
     memory_template = fill_template(read_text(rules_pack / "MEMORY.template.md"), values)
     validate_generated_texts(rules_pack, values, root_template, memory_template, strict=strict)
@@ -963,6 +972,7 @@ def import_rules(
         versioned_section(root_section, rules_version),
         dry_run,
         retire_legacy_delegation=has_delegation,
+        retire_legacy_title_section=title_section,
     )
     merge_thin_entrypoint(target / "CLAUDE.md", claude_entry(), dry_run)
     merge_thin_entrypoint(target / "GEMINI.md", gemini_entry(), dry_run)
