@@ -9,7 +9,7 @@ Own routing, scope and verification selection. Lanhu owns design interpretation 
 
 ## Route First
 
-- Known file/function: skip MEMORY.md. Otherwise search aliases, page/resource names or error text in the index; read nearest module rules. Ask only if multiple real areas change implementation.
+- Read the relevant code when the exact file is known. Use targeted `rg` for a known page, resource, or symbol. When the area is unclear, search `MEMORY.md` by keyword or alias. Read the nearest module rules. Ask only if multiple candidate areas would change the implementation.
 - Quick requires a small change with a clear goal, concrete edit, impact scope, and acceptance criteria. File names, screenshots, and stack traces help locate the issue. Before writing, tell the user which file and function, resource key, or setting will change, what will change, the affected scope, and how to verify the expected result. For other changes, present a proposal and wait for explicit confirmation unless the user clearly asks you to proceed directly. When the user asks for a proposal first, wait for confirmation even for Quick changes.
 - Strict covers BLE/protocol, SDK/AAR, migration, R8/release or state/ownership bugs. Follow the proposal gate and use the relevant focused workflow and a small state × event × expected-output matrix.
 - Analysis-only: inspect/compare/plan without edits. A pending proposal is not an implementation to continue without confirmation.
