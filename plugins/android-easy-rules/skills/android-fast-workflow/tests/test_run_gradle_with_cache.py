@@ -10,7 +10,7 @@ import unittest
 
 
 LAUNCHER = Path(__file__).resolve().parents[1] / "scripts" / "run_gradle_with_cache.py"
-TESTDOCS = Path(__file__).resolve().parents[5] / "testdocs" / "2026-12-07-gradle-cache-selection"
+TESTDOCS = Path(__file__).resolve().parents[5] / "testdocs" / f"{datetime.now():%Y-%m-%d}-gradle-cache-selection"
 TASK = ":app:compileDebugKotlin"
 DAEMON_VERSION = "8.7"
 WRAPPER_URL = r"https\://services.gradle.org/distributions/gradle-8.7-bin.zip"
@@ -36,8 +36,16 @@ FAKE_BUILD = """\
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import time
+
+def wait_for_marker(marker):
+    deadline = time.monotonic() + 15
+    while not marker.exists() and time.monotonic() < deadline:
+        time.sleep(0.03)
+    if not marker.exists():
+        sys.exit(98)
 
 started = Path(os.environ["TEST_BUILD_STARTED"])
 pending = started.with_suffix(".tmp")
@@ -46,14 +54,79 @@ pending.write_text(
     encoding="utf-8",
 )
 pending.replace(started)
+lock_file = os.environ.get("TEST_BUILD_LOCK")
+if lock_file:
+    locked = Path(os.environ["TEST_BUILD_LOCKED"])
+    subprocess.Popen(
+        [sys.executable, "-B", os.environ["TEST_LOCK_RUNNER"], lock_file,
+         str(locked), os.environ["TEST_BUILD_UNLOCK"]],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        creationflags=subprocess.DETACHED_PROCESS,
+    )
+    wait_for_marker(locked)
 release = os.environ.get("TEST_BUILD_RELEASE")
 if release:
-    deadline = time.monotonic() + 15
-    while not Path(release).exists() and time.monotonic() < deadline:
-        time.sleep(0.03)
-    if not Path(release).exists():
-        sys.exit(98)
+    wait_for_marker(Path(release))
+if lock_file:
+    Path(os.environ["TEST_BUILD_EXITING"]).touch()
 sys.exit(int(os.environ["TEST_BUILD_EXIT"]))
+"""
+
+FAKE_LOCK_HOLDER = """\
+import errno
+import msvcrt
+from pathlib import Path
+import sys
+import time
+
+with Path(sys.argv[1]).open("r+b") as lock:
+    try:
+        msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+    except OSError as error:
+        if error.errno in {errno.EACCES, errno.EAGAIN, errno.EDEADLK}:
+            sys.exit(73)
+        raise
+    if len(sys.argv) > 2:
+        ready, release = map(Path, sys.argv[2:])
+        ready.touch()
+        deadline = time.monotonic() + 15
+        while not release.exists() and time.monotonic() < deadline:
+            time.sleep(0.03)
+        if not release.exists():
+            sys.exit(98)
+    msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+"""
+
+# The test runner may not have a console. A private hidden console lets the driver
+# broadcast Ctrl+C safely or send Ctrl+Break to the launcher's process group.
+RUN_IN_CONSOLE = """\
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import time
+
+request = Path(sys.argv[1])
+event = getattr(signal, sys.argv[2])
+flags = subprocess.CREATE_NEW_PROCESS_GROUP if event == signal.CTRL_BREAK_EVENT else 0
+with subprocess.Popen(sys.argv[3:], creationflags=flags) as launcher:
+    while launcher.poll() is None and not request.exists():
+        time.sleep(0.03)
+    if event == signal.CTRL_C_EVENT:
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+    group = launcher.pid if event == signal.CTRL_BREAK_EVENT else 0
+    for _ in range(5):
+        if launcher.poll() is not None:
+            break
+        try:
+            os.kill(group, event)
+        except OSError:
+            if launcher.poll() is None:
+                raise
+            break
+        time.sleep(0.01)
+    sys.exit(launcher.wait())
 """
 
 
@@ -93,6 +166,8 @@ class CacheRoutingTests(unittest.TestCase):
         )
         self.runner = self.root / "simulate_build.py"
         self.runner.write_text(FAKE_BUILD, encoding="utf-8")
+        self.lock_runner = self.root / "hold_gradle_lock.py"
+        self.lock_runner.write_text(FAKE_LOCK_HOLDER, encoding="utf-8")
         self.java_processes = {}
 
     def create_project(self, name):
@@ -133,7 +208,8 @@ class CacheRoutingTests(unittest.TestCase):
         log.write_text("\n".join(lines) + "\n", encoding="utf-8")
         self.java_processes[pid] = time.time() + 120 if stale else time.time() - 30
 
-    def start_build(self, label, *, project=None, hold=False, exit_code=0, studio_first=False):
+    def start_build(self, label, *, project=None, hold=False, exit_code=0, studio_first=False,
+                    lock_file=None, timeout=None, console_event=None, gradle_arguments=(TASK,)):
         started = self.root / f"{label}.json"
         release = self.root / f"{label}.release"
         env = dict(os.environ)
@@ -149,16 +225,36 @@ class CacheRoutingTests(unittest.TestCase):
         if hold:
             env["TEST_BUILD_RELEASE"] = str(release)
             self.releases.append(release)
+        if lock_file is not None:
+            unlocked = self.root / f"{label}.unlock"
+            env.update(
+                TEST_BUILD_LOCK=str(lock_file),
+                TEST_BUILD_LOCKED=str(self.root / f"{label}.locked"),
+                TEST_BUILD_UNLOCK=str(unlocked),
+                TEST_BUILD_EXITING=str(self.root / f"{label}.exiting"),
+                TEST_LOCK_RUNNER=str(self.lock_runner),
+            )
+            self.releases.append(unlocked)
         args = [
             sys.executable, "-B", "-c", RUN_LAUNCHER, str(LAUNCHER),
             "--project-root", str(project or self.project), "--config", str(self.config),
         ]
         if studio_first:
             args.append("--studio-first")
-        args.extend(["--", TASK])
+        if timeout is not None:
+            args.extend(["--timeout", str(timeout)])
+        args.extend(["--", *gradle_arguments])
+        console = {}
+        if console_event is not None:
+            request = self.root / f"{label}.interrupt"
+            args = [sys.executable, "-B", "-c", RUN_IN_CONSOLE, str(request), console_event, *args]
+            startup = subprocess.STARTUPINFO()
+            startup.dwFlags = subprocess.STARTF_USESHOWWINDOW
+            startup.wShowWindow = subprocess.SW_HIDE
+            console = dict(creationflags=subprocess.CREATE_NEW_CONSOLE, startupinfo=startup)
         process = subprocess.Popen(
             args, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            encoding="utf-8", errors="replace",
+            encoding="utf-8", errors="replace", **console,
         )
         self.processes.append(process)
         return process, started, release
@@ -180,9 +276,9 @@ class CacheRoutingTests(unittest.TestCase):
                 return
             if process.poll() is not None:
                 output, _ = process.communicate()
-                self.fail(f"Build exited before invoking the wrapper ({process.returncode})\n{output}")
+                self.fail(f"Process exited before creating {started.name} ({process.returncode})\n{output}")
             time.sleep(0.03)
-        self.fail("Timed out waiting for the fake Gradle wrapper")
+        self.fail(f"Timed out waiting for {started.name}")
 
     def assert_build(self, process, started, home, *, exit_code=0):
         output, _ = process.communicate(timeout=10)
@@ -190,7 +286,7 @@ class CacheRoutingTests(unittest.TestCase):
         self.assertIn("SELECTED", output)
         self.assertEqual(json.loads(started.read_text(encoding="utf-8")), {
             "home": str(home),
-            "args": [TASK],
+            "args": ["--no-daemon", TASK],
         })
 
     def assert_skipped(self, process, started):
@@ -251,6 +347,121 @@ class CacheRoutingTests(unittest.TestCase):
         self.assert_build(failed, failed_started, self.homes[0], exit_code=19)
         retry, retry_started, _ = self.start_build("retry")
         self.assert_build(retry, retry_started, self.homes[0])
+
+    @staticmethod
+    def create_project_lock(project):
+        lock_file = project / ".gradle" / DAEMON_VERSION / "fileHashes" / "fileHashes.lock"
+        lock_file.parent.mkdir(parents=True, exist_ok=True)
+        lock_file.write_bytes(b"\0")
+        return lock_file
+
+    def assert_independent_lock_probe(self, lock_file, *, busy=False, wait_seconds=0):
+        deadline = time.monotonic() + wait_seconds
+        while True:
+            probe = subprocess.run(
+                [sys.executable, "-B", str(self.lock_runner), str(lock_file)],
+                capture_output=True, text=True, timeout=5,
+            )
+            if busy or probe.returncode != 73 or time.monotonic() >= deadline:
+                self.assertEqual(probe.returncode, 73 if busy else 0, probe.stderr)
+                return
+            time.sleep(0.03)
+
+    def start_external_lock_holder(self, lock_file):
+        ready = self.root / "external.locked"
+        release = self.root / "external.unlock"
+        self.releases.append(release)
+        process = subprocess.Popen(
+            [sys.executable, "-B", str(self.lock_runner), str(lock_file), str(ready), str(release)],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", errors="replace",
+        )
+        self.processes.append(process)
+        self.wait_for_child_start(process, ready)
+        return process
+
+    def test_success_and_failure_wait_for_detached_descendant_to_release_lock(self):
+        lock_file = self.create_project_lock(self.project)
+        for exit_code in (0, 19):
+            with self.subTest(exit_code=exit_code):
+                label = f"exit-{exit_code}"
+                process, started, _ = self.start_build(label, exit_code=exit_code, lock_file=lock_file)
+                self.wait_for_child_start(process, self.root / f"{label}.exiting")
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    process.wait(timeout=0.4)
+                self.assert_independent_lock_probe(lock_file, busy=True)
+                (self.root / f"{label}.unlock").touch()
+                self.assert_build(process, started, self.homes[0], exit_code=exit_code)
+                self.assert_independent_lock_probe(lock_file)
+
+    def test_wrapper_exit_bounds_cleanup_of_a_lingering_descendant(self):
+        lock_file = self.create_project_lock(self.project)
+        process, started, _ = self.start_build("lingering", exit_code=19, lock_file=lock_file)
+        self.wait_for_child_start(process, self.root / "lingering.exiting")
+        self.assert_independent_lock_probe(lock_file, busy=True)
+        self.assert_build(process, started, self.homes[0], exit_code=19)
+        self.assert_independent_lock_probe(lock_file)
+
+    def test_timeout_releases_owned_lock_and_leaves_external_build_running(self):
+        lock_file = self.create_project_lock(self.project)
+        studio_lock = self.create_project_lock(self.other_project)
+        studio = self.start_external_lock_holder(studio_lock)
+        self.write_daemon_log(self.homes[0], studio.pid, self.other_project)
+
+        process, _, _ = self.start_build("timeout", hold=True, lock_file=lock_file, timeout=5)
+        self.wait_for_child_start(process, self.root / "timeout.locked")
+        self.assert_independent_lock_probe(lock_file, busy=True)
+        output, _ = process.communicate(timeout=10)
+        self.assertEqual(process.returncode, 124, output)
+        self.assert_independent_lock_probe(lock_file)
+
+        retry, retry_started, _ = self.start_build("timeout-retry")
+        self.assert_build(retry, retry_started, self.homes[1])
+        other, other_started, _ = self.start_build("studio-project", project=self.other_project)
+        self.assert_skipped(other, other_started)
+        self.assertIsNone(studio.poll())
+        self.assert_independent_lock_probe(studio_lock, busy=True)
+
+    def test_timeout_applies_to_a_detached_descendant_after_wrapper_exit(self):
+        lock_file = self.create_project_lock(self.project)
+        label = "shutdown-timeout"
+        process, started, _ = self.start_build(label, exit_code=19, lock_file=lock_file, timeout=4)
+        self.wait_for_child_start(process, self.root / f"{label}.exiting")
+        with self.assertRaises(subprocess.TimeoutExpired):
+            process.wait(timeout=0.4)
+        self.assert_independent_lock_probe(lock_file, busy=True)
+        self.assert_build(process, started, self.homes[0], exit_code=124)
+        self.assert_independent_lock_probe(lock_file)
+
+    def test_console_interrupts_release_detached_descendant_lock(self):
+        lock_file = self.create_project_lock(self.project)
+        for event in ("CTRL_C_EVENT", "CTRL_BREAK_EVENT"):
+            with self.subTest(event=event):
+                process, _, _ = self.start_build(event, hold=True, lock_file=lock_file, console_event=event)
+                self.wait_for_child_start(process, self.root / f"{event}.locked")
+                self.assert_independent_lock_probe(lock_file, busy=True)
+                (self.root / f"{event}.interrupt").touch()
+                output, _ = process.communicate(timeout=10)
+                self.assertEqual(process.returncode, 130, output)
+                self.assertIn("Gradle build cancelled", output)
+                self.assert_independent_lock_probe(lock_file)
+
+    def test_forcibly_stopping_launcher_releases_detached_descendant_lock(self):
+        lock_file = self.create_project_lock(self.project)
+        process, _, _ = self.start_build("terminated", hold=True, lock_file=lock_file)
+        self.wait_for_child_start(process, self.root / "terminated.locked")
+        self.assert_independent_lock_probe(lock_file, busy=True)
+        process.kill()
+        process.communicate(timeout=5)
+        self.assert_independent_lock_probe(lock_file, wait_seconds=3)
+
+    def test_rejects_gradle_flags_that_bypass_build_ownership(self):
+        for flag in ("--daemon", "--stop", "--foreground"):
+            with self.subTest(flag=flag):
+                process, started, _ = self.start_build("unsupported", gradle_arguments=(flag, TASK))
+                output, _ = process.communicate(timeout=5)
+                self.assertEqual(process.returncode, 2, output)
+                self.assertIn(flag, output)
+                self.assertFalse(started.exists(), output)
 
 
 if __name__ == "__main__":

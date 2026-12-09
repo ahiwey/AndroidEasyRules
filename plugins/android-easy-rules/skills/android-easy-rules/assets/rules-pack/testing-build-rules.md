@@ -61,16 +61,16 @@
 ## Windows 下 Codex 编译缓存选择
 
 - 只有已经确定需要运行 Gradle 的 Codex 构建才进入此流程。本机已配置 `%USERPROFILE%\.android-easy-rules\gradle-homes.json` 时，使用 `android-fast-workflow` 技能的 `scripts/run_gradle_with_cache.py` 或本机 Codex 规则指定的同一入口。配置文件的 `gradle_user_homes` 列出该电脑可选的 Gradle User Home 目录。
-- 从 Android 项目根目录下的 Wrapper 构建，调用 `rtk python -B "<入口脚本>" --project-root "<项目根目录>" -- <Gradle 参数>`。缓存选择只作用于本次 Gradle 进程。Codex 对缓存和工作树分别保持跨进程占用，直到本次构建退出。
+- 从 Android 项目根目录调用 `rtk python -B "<入口脚本>" --project-root "<项目根目录>" -- <Gradle 参数>` 启动 Wrapper。入口强制使用 `--no-daemon`，仍复用所选 Gradle User Home 的磁盘缓存。Wrapper 返回后，最多给残留进程 5 秒自然退出，随后只终止本次 Windows 作业对象，确认其中无活动进程后释放缓存和工作树占用。
 - 同一工作树已有构建时跳过。不同工作树有可用缓存时可继续。入口输出 `SKIPPED` 并返回 75 时，报告其原因和未验证范围，当次结束编译验证。
 
 ## Android Studio 构建优先
 
-- 用户要求 Android Studio 构建优先或允许 Codex 超时跳过时，缓存选择入口附加 `--studio-first`，每次启动 Gradle 前检查是否有实际活跃构建。常驻且空闲的 daemon 可以复用。
+- 用户要求 Android Studio 构建优先或允许 Codex 超时跳过时，在缓存入口的 `--` 前附加 `--studio-first`，每次启动 Gradle 前检查是否有实际活跃构建。空闲的 Gradle daemon 不计入活跃构建。
 - 检测到 Android Studio、其他 Codex 任务或其他终端已有活跃 Gradle 构建时，Codex 直接跳过编译验证，不等待、不自动创建 worktree/副本，也不启动第二个构建；最终回复标明跳过原因和未覆盖风险。
 - 当前空闲且确需编译时，只运行最窄任务，默认附加 `--max-workers=1 --no-parallel`；Windows 环境可行时将 Codex 启动的构建进程设为低于正常优先级。
-- 用户允许超时跳过但未指定时限时，聚焦资源/编译/测试任务默认最多 120 秒，assemble 默认最多 180 秒；到时取消本次调用，不自动延长或重跑。
-- 取消或超时后只清理 Codex 本次启动的进程，不执行 `gradlew --stop`、`clean`，不结束来源不明的 Java/Gradle 进程，避免中断 Android Studio。
+- 需要限制构建时间时，在缓存入口的 `--` 前附加 `--timeout SECONDS`，秒数为正整数。用户允许超时跳过但未指定时限时，聚焦资源、编译或测试任务默认最多 120 秒，assemble 默认最多 180 秒。到时取消本次调用，不自动延长或重跑。
+- 缓存入口超时（退出码 124）或收到 Ctrl+C（退出码 130）时，只终止本次构建的 Windows 作业对象，确认其中无活动进程后释放缓存和工作树占用。直接调用 Wrapper 时使用 `--no-daemon`，取消时仅处理 Codex 本次调用。不要用 `gradlew --stop` 或 `clean` 释放构建资源，也不要终止来源不明的 Java/Gradle 进程。
 - worktree 或独立副本只用于隔离分支/文件状态，不作为编译提速默认方案；它们不能消除 CPU、内存、磁盘和 Gradle 全局缓存竞争，也不会天然包含当前未提交改动。
 
 ## 测试规则

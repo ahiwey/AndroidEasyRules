@@ -11,9 +11,12 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import subprocess
 import sys
+import time
 from urllib.parse import unquote, urlsplit
+from uuid import uuid4
 
 if os.name == "nt":
     import msvcrt
@@ -27,12 +30,38 @@ if os.name == "nt":
     KERNEL32.ReleaseMutex.restype = wintypes.BOOL
     KERNEL32.CloseHandle.argtypes = (wintypes.HANDLE,)
     KERNEL32.CloseHandle.restype = wintypes.BOOL
+    KERNEL32.CreateJobObjectW.argtypes = (wintypes.LPVOID, wintypes.LPCWSTR)
+    KERNEL32.CreateJobObjectW.restype = wintypes.HANDLE
+    KERNEL32.OpenJobObjectW.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR)
+    KERNEL32.OpenJobObjectW.restype = wintypes.HANDLE
+    KERNEL32.SetInformationJobObject.argtypes = (
+        wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD,
+    )
+    KERNEL32.SetInformationJobObject.restype = wintypes.BOOL
+    KERNEL32.QueryInformationJobObject.argtypes = (
+        wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD, wintypes.LPDWORD,
+    )
+    KERNEL32.QueryInformationJobObject.restype = wintypes.BOOL
+    KERNEL32.GetCurrentProcess.argtypes = ()
+    KERNEL32.GetCurrentProcess.restype = wintypes.HANDLE
+    KERNEL32.AssignProcessToJobObject.argtypes = (wintypes.HANDLE, wintypes.HANDLE)
+    KERNEL32.AssignProcessToJobObject.restype = wintypes.BOOL
+    KERNEL32.TerminateJobObject.argtypes = (wintypes.HANDLE, wintypes.UINT)
+    KERNEL32.TerminateJobObject.restype = wintypes.BOOL
 
 
 SKIPPED = 75
+TIMED_OUT = 124
+CANCELLED = 130
+GRACEFUL_SHUTDOWN_SECONDS = 5
 WAIT_OBJECT_0 = 0
 WAIT_ABANDONED = 0x80
 WAIT_TIMEOUT = 0x102
+JOB_OBJECT_ASSIGN_PROCESS = 0x0001
+JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
+JOB_OBJECT_BASIC_ACCOUNTING_INFORMATION = 1
+JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9
+RUN_IN_JOB = "--run-in-owned-job"
 DEFAULT_CONFIG = Path.home() / ".android-easy-rules" / "gradle-homes.json"
 BUILD_RECEIVED = re.compile(r"Received command: Build\{[^,]+, currentDir=(.*?)\}\.?$")
 DAEMON_EVENT = re.compile(
@@ -44,6 +73,44 @@ PROJECT_LOCKS = (
     "*/executionHistory/executionHistory.lock",
     "*/fileHashes/fileHashes.lock",
 )
+
+
+class JobBasicLimits(ctypes.Structure):
+    _fields_ = [
+        ("PerProcessUserTimeLimit", ctypes.c_int64),
+        ("PerJobUserTimeLimit", ctypes.c_int64),
+        ("LimitFlags", wintypes.DWORD),
+        ("MinimumWorkingSetSize", ctypes.c_size_t),
+        ("MaximumWorkingSetSize", ctypes.c_size_t),
+        ("ActiveProcessLimit", wintypes.DWORD),
+        ("Affinity", ctypes.c_size_t),
+        ("PriorityClass", wintypes.DWORD),
+        ("SchedulingClass", wintypes.DWORD),
+    ]
+
+
+class JobExtendedLimits(ctypes.Structure):
+    _fields_ = [
+        ("BasicLimitInformation", JobBasicLimits),
+        ("IoInfo", ctypes.c_uint64 * 6),
+        ("ProcessMemoryLimit", ctypes.c_size_t),
+        ("JobMemoryLimit", ctypes.c_size_t),
+        ("PeakProcessMemoryUsed", ctypes.c_size_t),
+        ("PeakJobMemoryUsed", ctypes.c_size_t),
+    ]
+
+
+class JobAccounting(ctypes.Structure):
+    _fields_ = [
+        ("TotalUserTime", ctypes.c_int64),
+        ("TotalKernelTime", ctypes.c_int64),
+        ("ThisPeriodTotalUserTime", ctypes.c_int64),
+        ("ThisPeriodTotalKernelTime", ctypes.c_int64),
+        ("TotalPageFaultCount", wintypes.DWORD),
+        ("TotalProcesses", wintypes.DWORD),
+        ("ActiveProcesses", wintypes.DWORD),
+        ("TotalTerminatedProcesses", wintypes.DWORD),
+    ]
 
 
 @dataclass(frozen=True)
@@ -240,21 +307,122 @@ def skipped(reason):
     return SKIPPED
 
 
-def launch_wrapper(wrapper, project, home, arguments):
+@contextmanager
+def build_job():
+    name = f"Local\\AndroidEasyRules.CodexGradle.Build.{uuid4().hex}"
+    handle = KERNEL32.CreateJobObjectW(None, name)
+    if not handle:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        # Windows closes this handle if the launcher itself is terminated.
+        limits = JobExtendedLimits()
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        if not KERNEL32.SetInformationJobObject(
+            handle, JOB_OBJECT_EXTENDED_LIMIT_INFORMATION, ctypes.byref(limits), ctypes.sizeof(limits)
+        ):
+            raise ctypes.WinError(ctypes.get_last_error())
+        yield name, handle
+    finally:
+        KERNEL32.CloseHandle(handle)
+
+
+def run_in_build_job(name, command):
+    # Join the job before spawning Gradle, so even detached descendants belong to this build.
+    handle = KERNEL32.OpenJobObjectW(JOB_OBJECT_ASSIGN_PROCESS, False, name)
+    if not handle:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        if not KERNEL32.AssignProcessToJobObject(handle, KERNEL32.GetCurrentProcess()):
+            raise ctypes.WinError(ctypes.get_last_error())
+    finally:
+        KERNEL32.CloseHandle(handle)
+    return subprocess.call(command)
+
+
+def job_is_empty(handle):
+    accounting = JobAccounting()
+    if not KERNEL32.QueryInformationJobObject(
+        handle, JOB_OBJECT_BASIC_ACCOUNTING_INFORMATION, ctypes.byref(accounting),
+        ctypes.sizeof(accounting), None,
+    ):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return accounting.ActiveProcesses == 0
+
+
+def wait_for_wrapper(child, deadline, is_cancelled):
+    while (result := child.poll()) is None:
+        if is_cancelled() or (deadline is not None and time.monotonic() >= deadline):
+            return None
+        # Poll so Python can promptly handle console signals on Windows.
+        time.sleep(0.05)
+    return result
+
+
+def wait_for_job(handle, deadline=None, is_cancelled=None):
+    while not job_is_empty(handle):
+        if (is_cancelled is not None and is_cancelled()) or (
+            deadline is not None and time.monotonic() >= deadline
+        ):
+            return False
+        time.sleep(0.05)
+    return True
+
+
+def watch_console_cancellation():
+    cancelled = False
+
+    def cancel(_signum, _frame):
+        nonlocal cancelled
+        cancelled = True
+
+    def is_cancelled():
+        return cancelled
+
+    # Keep handling repeated signals through job cleanup and CLI shutdown.
+    signal.signal(signal.SIGINT, cancel)
+    signal.signal(signal.SIGBREAK, cancel)
+    return is_cancelled
+
+
+def launch_wrapper(wrapper, project, home, arguments, timeout, is_cancelled):
     environment = os.environ.copy()
     environment["GRADLE_USER_HOME"] = str(home)
-    with subprocess.Popen([str(wrapper), *arguments], cwd=project, env=environment) as child:
-        interrupted = False
-        while True:
-            try:
-                exit_code = child.wait()
-                return 130 if interrupted else exit_code
-            except KeyboardInterrupt:
-                # The console also signals the wrapper. Retain both locks until it exits.
-                interrupted = True
+    gradle_arguments = arguments if "--no-daemon" in arguments else ["--no-daemon", *arguments]
+    with build_job() as (name, handle):
+        command = [sys.executable, "-B", str(Path(__file__).resolve()), RUN_IN_JOB, name,
+                   str(wrapper), *gradle_arguments]
+        deadline = None if timeout is None else time.monotonic() + timeout
+        with subprocess.Popen(command, cwd=project, env=environment,
+                              creationflags=subprocess.CREATE_NEW_PROCESS_GROUP) as child:
+            result = wait_for_wrapper(child, deadline, is_cancelled)
+            if result is not None:
+                # Let Gradle finish normally, with a bound for tools that leave background children.
+                cleanup_deadline = time.monotonic() + GRACEFUL_SHUTDOWN_SECONDS
+                if deadline is not None:
+                    cleanup_deadline = min(cleanup_deadline, deadline)
+                if wait_for_job(handle, cleanup_deadline, is_cancelled):
+                    return CANCELLED if is_cancelled() else result
+
+            if is_cancelled():
+                result = CANCELLED
+            elif result is None or (deadline is not None and time.monotonic() >= deadline):
+                result = TIMED_OUT
+            # The bootstrap may still be starting. Stop it before draining the job.
+            child.kill()
+            child.wait()
+            if not KERNEL32.TerminateJobObject(handle, result):
+                raise ctypes.WinError(ctypes.get_last_error())
+            wait_for_job(handle)
+            if is_cancelled():
+                result = CANCELLED
+            if result == CANCELLED:
+                print("Gradle build cancelled", file=sys.stderr, flush=True)
+            elif result == TIMED_OUT:
+                print("Gradle build timed out", file=sys.stderr, flush=True)
+            return result
 
 
-def run(project, configuration, arguments, studio_first):
+def run(project, configuration, arguments, studio_first, timeout, is_cancelled):
     project = project.resolve(strict=True)
     wrapper = project / "gradlew.bat"
     if not wrapper.is_file():
@@ -298,16 +466,26 @@ def run(project, configuration, arguments, studio_first):
                         continue
                     if project_cache_busy(project):
                         return skipped("another build is using this project")
+                    if is_cancelled():
+                        return CANCELLED
                     print(f"SELECTED {home}", flush=True)
-                    return launch_wrapper(wrapper, project, home, arguments)
+                    return launch_wrapper(wrapper, project, home, arguments, timeout, is_cancelled)
         return skipped("no available Gradle User Home in the configured pool")
 
 
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if os.name == "nt" and len(argv) >= 3 and argv[0] == RUN_IN_JOB:
+        try:
+            return run_in_build_job(argv[1], argv[2:])
+        except OSError as error:
+            print(f"ERROR {error}", file=sys.stderr)
+            return 1
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--project-root", type=Path, required=True)
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     parser.add_argument("--studio-first", action="store_true")
+    parser.add_argument("--timeout", type=int, metavar="SECONDS", help="build deadline")
     parser.add_argument("gradle_arguments", nargs=argparse.REMAINDER)
     options = parser.parse_args(argv)
     arguments = options.gradle_arguments
@@ -315,15 +493,25 @@ def main(argv=None):
         parser.error("give the Gradle arguments after --")
     if os.name != "nt":
         parser.error("this launcher requires Windows")
+    if options.timeout is not None and options.timeout <= 0:
+        parser.error("--timeout must be a positive number of seconds")
+    for arg in arguments:
+        if arg in {"--daemon", "--foreground", "--stop", "--continuous", "-t"}:
+            parser.error(f"{arg} is incompatible with a one-shot Gradle build using --no-daemon")
     overrides = ("--gradle-user-home", "--project-dir", "--settings-file", "-Dgradle.user.home")
     if any(arg.startswith((*overrides, "-g", "-p", "-c")) for arg in arguments):
         parser.error("pass the project root to the launcher and select Gradle User Home via its pool")
     java_options = ("GRADLE_OPTS", "JAVA_OPTS", "JDK_JAVA_OPTIONS", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS")
     if any("-Dgradle.user.home" in os.environ.get(name, "") for name in java_options):
         parser.error("remove the gradle.user.home JVM override to use the cache pool")
+    is_cancelled = watch_console_cancellation()
     try:
-        return run(options.project_root, options.config.resolve(strict=True), arguments,
-                   options.studio_first)
+        result = run(options.project_root, options.config.resolve(strict=True), arguments,
+                     options.studio_first, options.timeout, is_cancelled)
+        if is_cancelled():
+            # The job and reservations are closed. Avoid resetting console handlers during shutdown.
+            os._exit(CANCELLED)
+        return result
     except (OSError, ValueError) as error:
         print(f"ERROR {error}", file=sys.stderr)
         return 1
