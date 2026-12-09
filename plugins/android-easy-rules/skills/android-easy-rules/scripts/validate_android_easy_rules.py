@@ -15,7 +15,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 SKILL_DIR = SCRIPT_DIR.parent
 PLUGIN_SKILLS_DIR = SKILL_DIR.parent
 PACK_DIR = SKILL_DIR / "assets" / "rules-pack"
-EXPECTED_RULES_VERSION = "0.6.18"
+EXPECTED_RULES_VERSION = "0.6.19"
 EXPECTED_RULES_VERSION_MARKER = f"<!-- ANDROID_EASY_RULES_VERSION: {EXPECTED_RULES_VERSION} -->"
 sys.path.insert(0, str(SCRIPT_DIR))
 import import_android_easy_rules as importer  # noqa: E402
@@ -217,7 +217,7 @@ def validate_static_pack() -> None:
     require("推理与决策方法路由" not in global_rules, "global reasoning route must not be imported")
     for token in (
         "AndroidEasyRules 版本提醒",
-        "只在一个新任务的首轮检查一次",
+        "新任务首轮检查一次规则版本",
         "status` 为 `notify",
         "7 天后提醒",
         "忽略此版本",
@@ -452,11 +452,46 @@ def require_git_message_rule(root_agents: str) -> None:
     root_template = read(PACK_DIR / "root-AGENTS.template.md")
     rule_section = heading + root_template.split(heading, 1)[1].split("\n## ", 1)[0].rstrip()
     require(rule_section in read(PACK_DIR / "global-AGENTS.md"), "Git message rule differs between templates")
-    for token in ("版本信息", "git信息", "只读 Git 操作", "只回复一条"):
+    for token in (
+        "未提交的内容", "git信息", "只读 Git 操作", "不暂存或提交", "只回复一条",
+        "已暂存、未暂存和未被忽略的未跟踪文件", "首行用一句话概括主要改动",
+        "下一行直接开始 `- ` 变更列表，每项单独一行", "测试人员易懂", "可观察的行为变化",
+        "不带 App/SDK 版本名、版本号", "versionName", "versionCode",
+        "数据库迁移等与实现直接相关的技术版本可以保留",
+        "省略补充单元测试、Paparazzi 用例、产品说明和项目索引",
+        "不附加验证结果、未验证风险、询问或优化/Skill 提示",
+    ):
         require(token in rule_section, f"Git message rule is missing {token}")
+    require("版本信息" not in rule_section, "retired Git message trigger remains")
     managed = root_agents.split(importer.MARKER_START, 1)[1].split(importer.MARKER_END, 1)[0]
     require(rule_section in managed and root_agents.count(heading) == 1,
             "Git message rule must appear once in the root managed block")
+
+
+def require_branch_version_rule(root_agents: str) -> None:
+    heading = importer.BRANCH_VERSION_HEADING
+    root_template = read(PACK_DIR / "root-AGENTS.template.md")
+    section = heading + root_template.split(heading, 1)[1].split("\n## ", 1)[0].rstrip()
+    require(section in read(PACK_DIR / "global-AGENTS.md"), "branch version rule differs between templates")
+    for token in (
+        "Codex 成功切换 Git 分支，或获知用户已切换分支", "继续任务前",
+        "切换后的项目根目录", "切换失败或分支未变时不触发",
+        "check_version.py check", "只在 `status` 为 `notify` 时主动提醒", "不自动拉取或导入规则",
+    ):
+        require(token in section, f"branch version rule is missing {token}")
+    managed = root_agents.split(importer.MARKER_START, 1)[1].split(importer.MARKER_END, 1)[0]
+    require(section in managed and root_agents.count(heading) == 1,
+            "branch version rule must appear once in the managed block")
+
+
+def require_skill_review_rule(agents: str) -> None:
+    heading = importer.SKILL_REVIEW_HEADING
+    root_template = read(PACK_DIR / "root-AGENTS.template.md")
+    section = heading + root_template.split(heading, 1)[1].split("\n## ", 1)[0].rstrip()
+    require(section in read(PACK_DIR / "global-AGENTS.md"), "Skill review rule differs between templates")
+    managed = agents.split(importer.MARKER_START, 1)[1].split(importer.MARKER_END, 1)[0]
+    require(section in managed and agents.count(heading) == 1,
+            "Skill review rule must appear once in the managed block")
 
 
 def validate_fixture_import() -> None:
@@ -487,14 +522,16 @@ def validate_fixture_import() -> None:
         root_agents = read(target / "AGENTS.md")
         memory = read(target / "MEMORY.md")
         app_agents = read(target / "app" / "AGENTS.md")
+        require_next_step_rule(root_agents)
+        require_thread_title_rule(root_agents)
         require_git_message_rule(root_agents)
+        require_branch_version_rule(root_agents)
+        require_skill_review_rule(root_agents)
         require(importer.GIT_MESSAGE_HEADING not in app_agents, "Git message rule leaked into app AGENTS")
         for route in (root_agents, app_agents, read(target / "chatkit" / "AGENTS.md")):
             require("rtl-layout-rules.md" in route, "new project/module is missing the RTL checkpoint")
         require(read(target / "AGENTS" / "rtl-layout-rules.md") == read(PACK_DIR / "rtl-layout-rules.md"),
                 "imported RTL contract differs from the source pack")
-        require_next_step_rule(root_agents)
-        require_thread_title_rule(root_agents)
         for name in ("screenshot-ui-rules.md", "custom-view-chart-rules.md"):
             require((target / "AGENTS" / name).read_bytes() == (PACK_DIR / name).read_bytes(),
                     f"imported focused rule differs from the source pack: {name}")
@@ -564,7 +601,9 @@ def validate_legacy_marker_upgrade() -> None:
         create_fixture(target)
         existing = (
             "# Existing project rules\n\nKeep this project-specific rule.\n\n"
-            f"{importer.MARKER_START}\nOld imported rules\n{importer.MARKER_END}\n"
+            f"{importer.MARKER_START}\nOld imported rules\n\n"
+            f"{importer.GIT_MESSAGE_HEADING}\n\n- 用户发送“版本信息”时生成 Git 提交信息。\n"
+            f"{importer.MARKER_END}\n"
         )
         write(target / "AGENTS.md", existing)
         write(
@@ -576,14 +615,17 @@ def validate_legacy_marker_upgrade() -> None:
         importer.import_rules(target, PACK_DIR, dry_run=False, strict=True)
         merged = read(target / "AGENTS.md")
         require("Keep this project-specific rule." in merged, "legacy user rules were lost")
+        require_next_step_rule(merged)
+        require_thread_title_rule(merged)
         require_git_message_rule(merged)
+        require_branch_version_rule(merged)
+        require_skill_review_rule(merged)
+        require("版本信息" not in merged, "legacy managed Git message trigger remains")
         require("Old imported rules" not in merged, "legacy marked rules were not replaced")
         require(
             merged.count(EXPECTED_RULES_VERSION_MARKER) == 1,
             "legacy project did not receive one current version marker",
         )
-        require_next_step_rule(merged)
-        require_thread_title_rule(merged)
         app_agents = read(target / "app" / "AGENTS.md")
         business_rules = read(PACK_DIR / "android-app-AGENTS.template.md").split("## 数据与交互一致性\n", 1)[1].split("\n## ", 1)[0].strip()
         require("Keep app-specific notes." in app_agents, "legacy app user notes were lost")
@@ -730,6 +772,9 @@ def validate_global_rule_sync() -> None:
         for host, (path, heading) in paths.items():
             merged = read(path)
             require_next_step_rule(merged)
+            require_git_message_rule(merged)
+            require_branch_version_rule(merged)
+            require_skill_review_rule(merged)
             if path in seeded:
                 require(seeded[path].strip() in merged, f"existing global rules were lost: {path}")
             else:

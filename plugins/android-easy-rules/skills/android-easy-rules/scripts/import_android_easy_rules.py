@@ -13,8 +13,17 @@ MARKER_START = "<!-- ANDROID_EASY_RULES_START -->"
 MARKER_END = "<!-- ANDROID_EASY_RULES_END -->"
 DELEGATION_HEADING = "## 子代理委派与模型选择"
 GIT_MESSAGE_HEADING = "## Git 提交信息"
+BRANCH_VERSION_HEADING = "## 分支切换后的规则检查"
+SKILL_REVIEW_HEADING = "## Skill 任务复盘与回写"
 THREAD_TITLE_HEADING = "## Codex 任务收尾命名"
 NEXT_STEP_HEADING = "### 任务收尾与下一步建议"
+LEGACY_THREAD_TITLE_SECTION = (
+    f"{THREAD_TITLE_HEADING}\n\n"
+    "- 每个 Codex 任务执行完毕后，在发送最终回复前，调用 `set_thread_title` 或宿主提供的任务重命名工具，"
+    "将当前任务标题设为 `[模块] 问题描述`，并回读核验。例如 `[血氧] 华为手机单次测量不显示值`。"
+    "模块取实际业务领域或工作主题，描述提炼主要现象或交付事项。用户指定标题时按其指定标题设置。"
+    "工具不可用或核验失败时，如实说明标题状态。"
+)
 LEGACY_DELEGATION_RULE = (
     "- 只有用户明确要求子代理、委派或并行 Agent 工作，且任务存在真正独立、可并行的工作流时才委派；"
     "明确每项委派的输入、输出和完成标准，最终结论由主代理复核。"
@@ -101,7 +110,7 @@ def ensure_verification_gitignore(target: Path, dry_run: bool) -> None:
 
 def merge_marked_file(path: Path, generated: str, section: str, dry_run: bool,
                       *, retire_legacy_delegation: bool = False,
-                      retire_legacy_title_section: str = "") -> None:
+                      retire_legacy_title_section: bool = False) -> None:
     if not path.exists():
         marked = f"{MARKER_START}\n{section.rstrip()}\n{MARKER_END}"
         write_text(path, generated.rstrip() + "\n\n" + marked + "\n", dry_run)
@@ -122,7 +131,7 @@ def merge_marked_file(path: Path, generated: str, section: str, dry_run: bool,
             prefix = prefix.replace(LEGACY_DELEGATION_CONTEXT, retired, 1)
         if retire_legacy_title_section and "<!-- ANDROID_EASY_RULES_VERSION: 0.6.15 -->" in existing_marker.group():
             # A fresh 0.6.15 import placed this exact section outside the managed block.
-            prefix = prefix.replace(retire_legacy_title_section + "\n\n", "", 1)
+            prefix = prefix.replace(LEGACY_THREAD_TITLE_SECTION + "\n\n", "", 1)
         original = prefix + original[existing_marker.start():]
         merged = pattern.sub(lambda _: marked, original)
     else:
@@ -953,15 +962,15 @@ def import_rules(
     )
     root_section = generated_root_section(values)
     has_delegation = f"{DELEGATION_HEADING}\n" in root_template
-    title_section = ""
-    for managed_heading in (NEXT_STEP_HEADING, THREAD_TITLE_HEADING, GIT_MESSAGE_HEADING, DELEGATION_HEADING):
+    has_title_rule = f"{THREAD_TITLE_HEADING}\n" in root_template
+    for managed_heading in (
+        NEXT_STEP_HEADING, THREAD_TITLE_HEADING, GIT_MESSAGE_HEADING, BRANCH_VERSION_HEADING, DELEGATION_HEADING,
+        SKILL_REVIEW_HEADING,
+    ):
         prefix, heading, suffix = root_template.partition(managed_heading + "\n")
         if heading:
             body, next_heading, remaining = suffix.partition("\n## ")
-            section = heading + body.rstrip()
-            root_section += "\n\n" + section
-            if managed_heading == THREAD_TITLE_HEADING:
-                title_section = section
+            root_section += "\n\n" + heading + body.rstrip()
             root_template = prefix.rstrip() + ("\n\n## " + remaining if next_heading else "\n")
     memory_template = fill_template(read_text(rules_pack / "MEMORY.template.md"), values)
     validate_generated_texts(rules_pack, values, root_template, memory_template, strict=strict)
@@ -973,7 +982,7 @@ def import_rules(
         versioned_section(root_section, rules_version),
         dry_run,
         retire_legacy_delegation=has_delegation,
-        retire_legacy_title_section=title_section,
+        retire_legacy_title_section=has_title_rule,
     )
     merge_thin_entrypoint(target / "CLAUDE.md", claude_entry(), dry_run)
     merge_thin_entrypoint(target / "GEMINI.md", gemini_entry(), dry_run)
