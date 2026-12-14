@@ -145,7 +145,7 @@ def state_lock(lock_path: Path) -> Iterator[bool]:
 def latest_known_version(
     state: dict,
     local_version_file: Path,
-    remote_fetcher: Callable[[], str],
+    remote_fetcher: Callable[[], str] | None,
     now: float,
 ) -> tuple[str | None, str]:
     candidates: list[tuple[str, str]] = []
@@ -157,7 +157,7 @@ def latest_known_version(
     remote = state["remote"]
     checked_at = remote.get("checked_at")
     should_check = not isinstance(checked_at, (int, float)) or now - checked_at >= REMOTE_TTL_SECONDS
-    if should_check:
+    if should_check and remote_fetcher is not None:
         remote["checked_at"] = now
         try:
             remote["version"] = remote_fetcher()
@@ -190,6 +190,27 @@ def check_project(
     resolved_state_dir = state_dir or Path.home() / ".android-easy-rules"
     state_path = resolved_state_dir / "state.json"
     timestamp = time.time() if now is None else now
+    local = local_version_file or default_local_version_file()
+    try:
+        return _check_locked(project_root, state_path, local, remote_fetcher, timestamp)
+    except OSError:
+        # A sandbox may expose the cache without permitting lock or state writes.
+        # Never produce a notification that cannot be deduplicated on the next run.
+        try:
+            latest, source = latest_known_version(load_state(state_path), local, None, timestamp)
+            current, invalid = read_project_version(project_root)
+        except (OSError, UnicodeError):
+            return {"status": "unknown", "reason": "unreadable_state"}
+        if invalid or latest is None:
+            return {"status": "unknown", "reason": "read_only"}
+        up_to_date = current is not None and parse_version(current) >= parse_version(latest)
+        return {"status": "current" if up_to_date else "suppressed", "reason": "read_only",
+                "current": current or "legacy", "latest": latest, "source": source}
+
+
+def _check_locked(project_root: Path, state_path: Path, local_version_file: Path,
+                  remote_fetcher: Callable[[], str], timestamp: float) -> dict:
+    resolved_state_dir = state_path.parent
     with state_lock(resolved_state_dir / "state.lock") as acquired:
         if not acquired:
             return {"status": "suppressed", "reason": "checker_busy"}
@@ -197,7 +218,7 @@ def check_project(
         state = load_state(state_path)
         latest, source = latest_known_version(
             state,
-            local_version_file or default_local_version_file(),
+            local_version_file,
             remote_fetcher,
             timestamp,
         )
@@ -310,6 +331,9 @@ def main() -> int:
             result = update_preference(
                 args.project_root.resolve(), action="ignore", version=args.version
             )
+    except OSError:
+        print(json.dumps({"status": "error", "reason": "state_unwritable"}))
+        return 1
     except ValueError as exc:
         raise SystemExit(str(exc)) from exc
     print(json.dumps(result, ensure_ascii=False, sort_keys=True))

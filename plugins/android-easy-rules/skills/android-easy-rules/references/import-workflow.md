@@ -14,15 +14,11 @@ Use this skill to install the bundled Android rules pack, or a compatible extern
 2. Identify the rules pack.
    - Default to the bundled `assets/rules-pack/` directory.
    - If the user names an external rules-pack path such as `E:\...\AGENTS`, read that directory's `README.md` and `IMPORT.md` first.
-   - Use the importer with `--rules-pack <path>` for external packs.
+   - Use the importer with `--rules-pack <path>` for external packs that include `project-managed-rules.md`. Keep a legacy external pack paired with its original importer.
    - If the user asks to update from `ahiwey/AndroidEasyRules` or `https://github.com/ahiwey/AndroidEasyRules.git`, clone or pull that repository into a local cache directory first, then run the cached importer against the target project.
    - Do not automatically update from GitHub just because a project is opened; only do it when the user explicitly asks for the latest AndroidEasyRules.
 
-3. Do a quick read-only project scan before writing:
-   - `settings.gradle` or `settings.gradle.kts`
-   - root and app `build.gradle` / `build.gradle.kts`
-   - existing `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.github/copilot-instructions.md`, `CODEBUDDY.md`, `MEMORY.md`, and module `AGENTS.md`
-   - obvious app, BLE, ChatKit, skin/theme, WebView/assets, Firebase, Health Connect, maps, background task, permission/notification, resource, and test directories
+3. Check the target root, existing managed versions and the requested scope. The importer detects modules, entrypoints and capability routes. Read specific Gradle or rule files only to resolve ambiguities in the preview.
 
 4. Run the bundled importer:
 
@@ -48,7 +44,7 @@ python scripts/import_android_easy_rules.py <target-project-root> --global-hosts
 
 Remove `--dry-run` only after the paths and merged scope are confirmed. Without `--global-hosts`, do not modify user-level rule files.
 
-When global hosts are explicitly requested, the importer also installs the low-frequency version checker under `~/.android-easy-rules/`. It checks locally on the first turn of a new task, refreshes the GitHub `VERSION` cache at most every seven days, and never updates project rules without a separate explicit request.
+An explicit global sync also installs the version checker under `~/.android-easy-rules/`. Use it for a real branch change or on request. A check can report a version and has no import side effect.
 
 5. Review the generated or merged files:
    - `AGENTS.md` is the canonical full AI-agent rule source for Codex and compatible tools such as Kimi Code, Qoder, and CodeBuddy.
@@ -70,7 +66,8 @@ When global hosts are explicitly requested, the importer also installs the low-f
 ## Merge Rules
 
 - Preserve existing user preferences and hard constraints.
-- Do not overwrite existing rules wholesale; use the marked AndroidEasyRules section or merge manually.
+- For existing root rules, replace the AndroidEasyRules marked block from `project-managed-rules.md`. For a new root, create the surrounding structure from `root-AGENTS.template.md`. Outside the marker, preserve user content and migrate only exact, known template text.
+- A source version lower than any affected project/module or selected global version aborts the import before writes. Use a current pack when the preview reports a version conflict.
 - Do not copy source-project package names, branches, brands, signing config, privacy links, or business indexes.
 - Do not generate `CLUADE.md`; treat that spelling as a typo unless the user explicitly asks for compatibility.
 - Keep every vendor entrypoint thin so `AGENTS.md` remains the single complete rules source.

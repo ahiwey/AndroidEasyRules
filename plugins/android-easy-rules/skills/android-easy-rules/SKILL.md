@@ -12,19 +12,15 @@ Choose the operation before scanning or writing.
 | Import/apply/update project rules | [Import workflow](references/import-workflow.md); default target is the current Android project |
 | Explicit user-level sync | Same workflow with only requested `--global-hosts`; preview merged paths first |
 | Improve/audit this Skill or pack | Maintenance below; no App-wide scan or import merely because the plugin was mentioned |
-| Implement/fix an Android page | Available `android-fast-workflow` for routing, Lanhu for design; preserve existing rules |
 
 Read the entrypoint once and only the reference for this operation. Do not install tools or pull a newer pack unless requested.
 
 ## Maintenance and Export Rule Improvements
 
-- Locate durable source and installed copy; check current diffs/baseline. Plugin cache alone is not durable; upgrades may replace it.
+- Change the confirmed source. Find the installed copy only if activation is requested, and preserve user changes.
 - Use the confirmed proposal as the boundary. Read only changed rules/tools and relevant failure evidence; do not restart project discovery or import all templates.
-- Separate reusable behavior from project paths, brands, flavors, dimensions and runtime state. Put rules in their narrowest owner; route from other skills instead of duplicating full checklists.
-- Shared contracts belong in the project's existing product/specification record. Check affected references and implementation; do not export one project's button size, colors or first-run policy as defaults.
-- When root/project rules improve, generalize the applicable root rule into `assets/rules-pack/global-AGENTS.md` and `root-AGENTS.template.md`, with details in focused rules. Update active rules within authorized scope too; maintenance is not permission for unrelated global-host sync.
-- Validate source first, sync touched files to authorized installed/project copies, then compare hashes. Preserve unrelated edits. If source is unavailable, keep changes local; do not create/install a repository implicitly.
-- Commit/push/publish only with current-task authorization. Report source changes, local activation and publication separately.
+- Put personal defaults in `global-AGENTS.md`, project defaults that must update in `project-managed-rules.md`, and new-project structure in `root-AGENTS.template.md`. Keep detailed checks in their focused rule and keep project-specific facts in project files.
+- Validate the candidate before replacing authorized installed copies. Report source edits, activation, version changes and publication according to what was executed.
 
 ## Validation
 
@@ -37,4 +33,4 @@ python scripts/import_android_easy_rules.py <target-project-root> --dry-run --st
 
 Validate affected Skill metadata/references and changed tools. Preserve user content, canonical AGENTS plus thin vendor entrypoints, source-fact isolation and import idempotence. Exact merge rules and import checks are in [Import workflow](references/import-workflow.md).
 
-Require `health_grade=A+` or higher for pack structure/import integrity; do not relax checks to attain it. Replay relevant cases against observable decisions/tool outputs; unknown stays unknown. Main-agent replay is not independent testing. App A+ needs current screenshots and necessary runtime behavior. Same-input output/latency measurements are proxies; unavailable Token data stays unavailable. Rules-only work does not run Android Gradle or device validation.
+Require `health_grade=A+` or higher for pack structure and import integrity. For routing or workflow changes, replay the same tasks and compare actual decisions, tool calls and validation outcomes. Report timing or Token usage only when measured. Rules-only work needs no Android build or device validation.

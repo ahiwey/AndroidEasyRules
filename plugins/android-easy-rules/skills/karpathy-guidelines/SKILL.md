@@ -1,6 +1,6 @@
 ---
 name: karpathy-guidelines
-description: 中文 AI 行为准则与默认任务提示词增强流程。Use when writing code, writing documents, researching, making spreadsheets, reviewing, refactoring, or doing other agent work that benefits from an enhanced task brief, user interviewing, a proposal before implementation, clearer assumptions, surgical changes, or verifiable success criteria.
+description: Use for an explicitly requested enhanced task brief, user interviewing, proposal before implementation, or review of scope and acceptance criteria. Routine implementation follows existing project guidance.
 ---
 
 # Karpathy 行为准则

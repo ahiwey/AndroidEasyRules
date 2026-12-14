@@ -1,6 +1,6 @@
 ---
 name: android-fast-workflow
-description: Route Android screenshot recognition, implementation, focused fixes, and XLog requests (日志排查, 日志验证, 加日志). Covers compile/build speed, MEMORY.md name mismatch, and shared build/device contention.
+description: Route ambiguous Android work across design, code and verification. Use for screenshot recognition, XLog requests (日志排查, 日志验证, 加日志), compile/build speed, MEMORY.md name mismatch or shared build/device contention. Known edits with a clear project path need no routing pass.
 ---
 
 # Android Fast Workflow

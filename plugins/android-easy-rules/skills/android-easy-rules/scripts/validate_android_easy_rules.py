@@ -15,7 +15,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 SKILL_DIR = SCRIPT_DIR.parent
 PLUGIN_SKILLS_DIR = SKILL_DIR.parent
 PACK_DIR = SKILL_DIR / "assets" / "rules-pack"
-EXPECTED_RULES_VERSION = "0.6.21"
+EXPECTED_RULES_VERSION = "0.7.0"
 EXPECTED_RULES_VERSION_MARKER = f"<!-- ANDROID_EASY_RULES_VERSION: {EXPECTED_RULES_VERSION} -->"
 sys.path.insert(0, str(SCRIPT_DIR))
 import import_android_easy_rules as importer  # noqa: E402
@@ -47,9 +47,9 @@ def snapshot_tree(root: Path) -> dict[str, bytes]:
 def validate_static_pack() -> None:
     rtl_name = "rtl-layout-rules.md"
     require(rtl_name in importer.RULE_FILES, "RTL rules are not registered for import")
-    for filename in ("global-AGENTS.md", "root-AGENTS.template.md", "android-app-AGENTS.template.md",
-                     "chatkit-module-AGENTS.template.md", "screenshot-ui-rules.md", "image-resource-rules.md",
-                     "custom-view-chart-rules.md", "testing-build-rules.md"):
+    for filename in ("root-AGENTS.template.md", "android-app-AGENTS.template.md", "chatkit-module-AGENTS.template.md",
+                     "screenshot-ui-rules.md", "image-resource-rules.md", "custom-view-chart-rules.md",
+                     "testing-build-rules.md"):
         require(rtl_name in read(PACK_DIR / filename), f"{filename}: missing default RTL route")
     require(rtl_name in importer.generated_agents_section(), "existing projects do not receive the RTL route")
     require(rtl_name in read(PLUGIN_SKILLS_DIR / "android-fast-workflow" / "SKILL.md"),
@@ -60,7 +60,7 @@ def validate_static_pack() -> None:
                   "firstStrongLtr", "translatable=false", "supportsRtl = true", "LayoutDirection.RTL",
                   "取消", "未验证", "代表案例回放"):
         require(token in rtl_rules, f"RTL contract is incomplete: {token}")
-    for filename in ('global-AGENTS.md', 'root-AGENTS.template.md', 'screenshot-ui-rules.md', 'testing-build-rules.md'):
+    for filename in ('screenshot-ui-rules.md', 'testing-build-rules.md'):
         text = read(PACK_DIR / filename)
         for token in ('仅静态检查', 'Paparazzi', '不运行 Paparazzi、ADB/设备探测'):
             require(token in text, f'{filename}: missing explicit visual acceptance boundary: {token}')
@@ -165,30 +165,18 @@ def validate_static_pack() -> None:
         "version checker script is missing",
     )
 
-    collaboration_tokens = (
-        "苏格拉底式提问",
-        "轻量提示词增强",
-        "两阶段交付",
-        "优化提示词",
-        "直接做",
-        "默认写入 AI 缓存",
-        "实质交付",
-        "沉淀为 Skill",
-        "AndroidSampleSkill",
-        "逐项标注",
-    )
-    for text, label in (
-        (global_rules, "global-AGENTS.md"),
-        (root_rules, "root-AGENTS.template.md"),
-        (importer.generated_agents_section(), "generated_agents_section"),
+    managed_rules = importer.generated_agents_section()
+    for content, limit, owner in (
+        (global_rules, 4_000, "global rules"),
+        (root_rules, 8_000, "root template"),
+        (managed_rules, 5_000, "project managed rules"),
     ):
-        for token in collaboration_tokens:
-            require(token in text, f"collaboration loop token is missing from {label}: {token}")
-
-    for text in (global_rules, root_rules):
-        require("`gpt-5.5`" in text, "gpt-5.5 Superpowers routing is missing")
-        require("`gpt-5.6`" in text and "`superpowers:*`" in text, "gpt-5.6 Superpowers exclusion is missing")
-        require("不自动安装或调用 `grill-me`" in text, "grill-me opt-out is missing")
+        require(len(content.encode("utf-8")) <= limit, f"{owner}: scope or size grew beyond its budget")
+        require(not re.search(r"\bgpt-\d", content, flags=re.IGNORECASE), f"{owner}: model routing pins a model version")
+        require("每个新任务" not in content and "新任务首轮" not in content, f"{owner}: routine version checks returned")
+    for token in ("只读可直接", "用户说“直接做”", "写入任务默认先给方案", "按需读专项", "新增键、值和用途",
+                  "未获授权不运行 Paparazzi", "不探测、安装或操作设备"):
+        require(token in global_rules, f"global fallback contract is missing {token}")
 
     reasoning_methods = (
         "苏格拉底式提问",
@@ -215,14 +203,6 @@ def validate_static_pack() -> None:
         "generated reasoning route must not be imported",
     )
     require("推理与决策方法路由" not in global_rules, "global reasoning route must not be imported")
-    for token in (
-        "AndroidEasyRules 版本提醒",
-        "新任务首轮检查一次规则版本",
-        "status` 为 `notify",
-        "7 天后提醒",
-        "忽略此版本",
-    ):
-        require(token in global_rules, f"version reminder rule is missing: {token}")
     for text, label in (
         (reasoning_rules, "reasoning-playbooks.md"),
     ):
@@ -240,11 +220,8 @@ def validate_static_pack() -> None:
     require("用户称呼与索引对齐" in root_rules, "index naming alignment rule is missing")
     require("android-fast-workflow" in root_rules, "fast workflow skill routing is missing")
     require("状态 × 事件 × 期望输出" in root_rules, "state transition matrix rule is missing")
-    require("返工信号" in global_rules and "返工信号" in root_rules, "rework evidence loop is missing")
-    require(
-        all("低成本前置条件探测" in text for text in (global_rules, root_rules, importer.generated_agents_section())),
-        "command precondition probe rule is missing",
-    )
+    require("返工信号" in root_rules, "project rework evidence loop is missing")
+    require("低成本前置条件探测" in root_rules, "project command precondition probe is missing")
     require("时间语义表" in ble_rules and "currDay" in ble_rules, "cross-day time semantics rule is missing")
     require("Rework:" in fast_workflow, "fast workflow rework route is missing")
     require("别名与索引命名" in memory_template, "MEMORY alias table is missing")
@@ -255,7 +232,7 @@ def validate_static_pack() -> None:
     require("编译速度优化" in testing_rules, "compile speed optimization rules are missing")
     require("Android Studio 构建优先" in testing_rules, "Android Studio build priority rules are missing")
     require("常驻但空闲的 daemon" in global_rules, "active Gradle detection rule is missing")
-    require("--max-workers=1 --no-parallel" in root_rules, "low-contention Gradle flags are missing")
+    require("--max-workers=1 --no-parallel" in testing_rules, "low-contention Gradle flags are missing")
     require("gradlew --stop" in testing_rules, "shared Gradle daemon protection is missing")
     require("不重跑同一命令" in testing_rules, "Gradle timeout retry guard is missing")
     require("不默认运行 Gradle" in screenshot_rules, "screenshot Quick validation rule is missing")
@@ -291,7 +268,7 @@ def validate_static_pack() -> None:
 
     plugin = json.loads(read(SKILL_DIR.parent.parent / ".codex-plugin" / "plugin.json"))
     require(plugin["name"] == "android-easy-rules", "plugin name is inconsistent")
-    require(plugin["version"] == "0.6.8", "plugin version was not bumped to 0.6.8")
+    require(plugin["version"] == "0.7.0", "expected plugin version 0.7.0")
     require("./skills/" in plugin["skills"], "plugin skills path is missing")
     require(plugin["interface"]["defaultPrompt"], "plugin default prompt is empty")
     require("常见Prompt" in plugin["interface"]["defaultPrompt"], "plugin menu entry is missing")
@@ -384,12 +361,14 @@ android {
 
 
 def validate_verification_artifacts() -> None:
-    for name in ("global-AGENTS.md", "root-AGENTS.template.md", "testing-build-rules.md"):
-        text = read(PACK_DIR / name)
-        for token in ("testdocs/<YYYY-MM-DD-任务>/", "/testdocs/", "无需再次询问", "截图基准", "不修改已有暂存状态"):
-            require(token in text, f"{name}: verification artifact policy missing: {token}")
-    require("testdocs/" in read(PACK_DIR / "screenshot-ui-rules.md"), "screenshot artifacts have no destination")
-    require("testdocs/" in importer.generated_agents_section(), "existing projects miss the artifact policy")
+    for text in (read(PACK_DIR / "global-AGENTS.md"), importer.generated_agents_section()):
+        require(all(token in text for token in ("testdocs/<YYYY-MM-DD-任务>/", "/testdocs/")),
+                "global or existing-project import omits the verification destination")
+    for name in ("testing-build-rules.md", "screenshot-ui-rules.md"):
+        require("testdocs/" in read(PACK_DIR / name), f"{name}: verification artifacts have no destination")
+    testing_rules = read(PACK_DIR / "testing-build-rules.md")
+    for token in ("无需再次询问", "截图基准", "不修改已有暂存状态"):
+        require(token in testing_rules, f"testing-build-rules.md: missing preservation rule {token}")
     cases = (
         None,
         b"",
@@ -427,71 +406,28 @@ def validate_verification_artifacts() -> None:
     print("Verification artifacts: destination, preservation, dry-run and ignore idempotence passed")
 
 
-def require_next_step_rule(rules: str) -> None:
-    heading = importer.NEXT_STEP_HEADING
-    template = read(PACK_DIR / "root-AGENTS.template.md")
-    section = heading + template.split(heading, 1)[1].split("\n## ", 1)[0].rstrip()
-    require(section in read(PACK_DIR / "global-AGENTS.md"), "next-step rule differs between templates")
-    managed = rules.split(importer.MARKER_START, 1)[1].split(importer.MARKER_END, 1)[0]
-    require(section in managed and rules.count(heading) == 1,
-            "next-step rule must appear exactly once in the managed block")
-
-
-def require_thread_title_rule(root_agents: str) -> None:
-    heading = importer.THREAD_TITLE_HEADING
-    template = read(PACK_DIR / "root-AGENTS.template.md")
-    section = heading + template.split(heading, 1)[1].split("\n## ", 1)[0].rstrip()
-    require(section in read(PACK_DIR / "global-AGENTS.md"), "thread title rule differs between templates")
-    managed = root_agents.split(importer.MARKER_START, 1)[1].split(importer.MARKER_END, 1)[0]
-    require(section in managed and root_agents.count(heading) == 1,
-            "thread title rule must appear exactly once in the managed block")
-
-
-def require_git_message_rule(root_agents: str) -> None:
-    heading = importer.GIT_MESSAGE_HEADING
-    root_template = read(PACK_DIR / "root-AGENTS.template.md")
-    rule_section = heading + root_template.split(heading, 1)[1].split("\n## ", 1)[0].rstrip()
-    require(rule_section in read(PACK_DIR / "global-AGENTS.md"), "Git message rule differs between templates")
-    for token in (
-        "未提交的内容", "git信息", "只读 Git 操作", "不暂存或提交", "只回复一条",
-        "已暂存、未暂存和未被忽略的未跟踪文件", "首行用一句话概括主要改动",
-        "下一行直接开始 `- ` 变更列表，每项单独一行", "测试人员易懂", "可观察的行为变化",
-        "不带 App/SDK 版本名、版本号", "versionName", "versionCode",
-        "数据库迁移等与实现直接相关的技术版本可以保留",
-        "省略补充单元测试、Paparazzi 用例、产品说明和项目索引",
-        "不附加验证结果、未验证风险、询问或优化/Skill 提示",
-    ):
-        require(token in rule_section, f"Git message rule is missing {token}")
-    require("版本信息" not in rule_section, "retired Git message trigger remains")
-    managed = root_agents.split(importer.MARKER_START, 1)[1].split(importer.MARKER_END, 1)[0]
-    require(rule_section in managed and root_agents.count(heading) == 1,
-            "Git message rule must appear once in the root managed block")
-
-
-def require_branch_version_rule(root_agents: str) -> None:
-    heading = importer.BRANCH_VERSION_HEADING
-    root_template = read(PACK_DIR / "root-AGENTS.template.md")
-    section = heading + root_template.split(heading, 1)[1].split("\n## ", 1)[0].rstrip()
-    require(section in read(PACK_DIR / "global-AGENTS.md"), "branch version rule differs between templates")
-    for token in (
-        "Codex 成功切换 Git 分支，或获知用户已切换分支", "继续任务前",
-        "切换后的项目根目录", "切换失败或分支未变时不触发",
-        "check_version.py check", "只在 `status` 为 `notify` 时主动提醒", "不自动拉取或导入规则",
-    ):
-        require(token in section, f"branch version rule is missing {token}")
-    managed = root_agents.split(importer.MARKER_START, 1)[1].split(importer.MARKER_END, 1)[0]
-    require(section in managed and root_agents.count(heading) == 1,
-            "branch version rule must appear once in the managed block")
-
-
-def require_skill_review_rule(agents: str) -> None:
-    heading = importer.SKILL_REVIEW_HEADING
-    root_template = read(PACK_DIR / "root-AGENTS.template.md")
-    section = heading + root_template.split(heading, 1)[1].split("\n## ", 1)[0].rstrip()
-    require(section in read(PACK_DIR / "global-AGENTS.md"), "Skill review rule differs between templates")
-    managed = agents.split(importer.MARKER_START, 1)[1].split(importer.MARKER_END, 1)[0]
-    require(section in managed and agents.count(heading) == 1,
-            "Skill review rule must appear once in the managed block")
+def require_managed_project_rules(rules: str) -> None:
+    blocks = list(importer.MARKED_SECTION_RE.finditer(rules))
+    require(len(blocks) == 1, "project must contain exactly one managed block")
+    managed = blocks[0].group()
+    require(importer.generated_agents_section() in managed, "project rules differ from the canonical managed asset")
+    require(len(managed.encode("utf-8")) <= 5_000, "project managed block exceeds its total budget")
+    contracts = {
+        "任务授权": ("只读任务直接查证", "写入默认方案确认", "Quick", "直接做",
+                 "优化提示词", "先采访我", "先给方案", "范围扩大时先确认"),
+        importer.THREAD_TITLE_HEADING: ("[模块] 问题描述", "⏳", "仅在标题需变更时设置并回读"),
+        importer.GIT_MESSAGE_HEADING: ("未提交的内容", "git信息", "只读 Git", "暂存、未暂存",
+                                     "未忽略的未跟踪", "一条中文提交信息", "App/SDK 版本号"),
+        importer.BRANCH_VERSION_HEADING: ("分支实际变更后", "失败或分支未变时跳过", "check_version.py",
+                                         "status=notify", "不自动拉取或导入"),
+        importer.SKILL_REVIEW_HEADING: ("最多复盘一次", "可归因", "验证副本", "现行、候选、禁用", "独立用例"),
+    }
+    for owner, tokens in contracts.items():
+        for token in tokens:
+            require(token in managed, f"{owner}: fixture lacks {token}")
+        if owner.startswith("## "):
+            require(managed.count(owner) == 1 and rules.count(owner) == 1,
+                    f"{owner}: rule belongs in the managed block exactly once")
 
 
 def validate_fixture_import() -> None:
@@ -522,11 +458,7 @@ def validate_fixture_import() -> None:
         root_agents = read(target / "AGENTS.md")
         memory = read(target / "MEMORY.md")
         app_agents = read(target / "app" / "AGENTS.md")
-        require_next_step_rule(root_agents)
-        require_thread_title_rule(root_agents)
-        require_git_message_rule(root_agents)
-        require_branch_version_rule(root_agents)
-        require_skill_review_rule(root_agents)
+        require_managed_project_rules(root_agents)
         require(importer.GIT_MESSAGE_HEADING not in app_agents, "Git message rule leaked into app AGENTS")
         for route in (root_agents, app_agents, read(target / "chatkit" / "AGENTS.md")):
             require("rtl-layout-rules.md" in route, "new project/module is missing the RTL checkpoint")
@@ -540,7 +472,7 @@ def validate_fixture_import() -> None:
         require(app_agents.count("## 数据与交互一致性") == 1, "app business checks were duplicated")
         require("namespace 为 `com.example.fixture`" in app_agents, "namespace was not inferred")
         require("默认 flavor 为 `demo`" in app_agents, "Kotlin DSL flavor was not inferred")
-        require("健康评分应达到 `A+`" in root_agents, "A+ health scoring rule was not imported")
+        require("A+ 仅代表结构和分发" in root_agents, "A+ structural scope was not imported")
         require("Android Studio 构建优先" in root_agents, "Android Studio build priority rule was not imported")
         require("别名与索引命名" in memory, "MEMORY alias section was not imported")
         require("热点页面索引模板" in memory, "MEMORY hot page template was not imported")
@@ -615,11 +547,7 @@ def validate_legacy_marker_upgrade() -> None:
         importer.import_rules(target, PACK_DIR, dry_run=False, strict=True)
         merged = read(target / "AGENTS.md")
         require("Keep this project-specific rule." in merged, "legacy user rules were lost")
-        require_next_step_rule(merged)
-        require_thread_title_rule(merged)
-        require_git_message_rule(merged)
-        require_branch_version_rule(merged)
-        require_skill_review_rule(merged)
+        require_managed_project_rules(merged)
         require("版本信息" not in merged, "legacy managed Git message trigger remains")
         require("Old imported rules" not in merged, "legacy marked rules were not replaced")
         require(
@@ -641,16 +569,10 @@ def validate_legacy_marker_upgrade() -> None:
 
 def validate_development_checkpoints() -> None:
     """Exercise new/old project delivery, not the agent's judgment of Android code."""
-    heading = "## 默认组件与数据边界检查\n"
-    template = read(PACK_DIR / "root-AGENTS.template.md")
-    contract = template.split(heading, 1)[1].split("\n## ", 1)[0].strip()
-    checkpoints = [line for line in contract.splitlines() if line.startswith("- ")]
-    require(len(checkpoints) == 2, "development checkpoint contract is incomplete")
-    for filename in ("global-AGENTS.md", "android-app-AGENTS.template.md"):
-        require(contract in read(PACK_DIR / filename), f"{filename}: checkpoint contract drifted")
-    for checkpoint in checkpoints:
-        require(checkpoint in importer.generated_agents_section(),
-                "existing-project generator omits a development checkpoint")
+    checkpoints = (
+        ("弹框", "公共组件", "screenshot-ui-rules.md"),
+        ("DTO", "缓存模型", "反射入口", "r8-proguard-rules.md"),
+    )
 
     for scenario in ("new", "existing", "upgrade-0.6.6"):
         with TemporaryDirectory(prefix="android-easy-rules-checkpoints-") as temp:
@@ -675,9 +597,11 @@ def validate_development_checkpoints() -> None:
             importer.import_rules(target, PACK_DIR, dry_run=False, strict=True)
             for relative in ("AGENTS.md", "app/AGENTS.md"):
                 result = read(target / relative)
+                block = importer.MARKED_SECTION_RE.search(result)
+                require(block is not None, f"{scenario}/{relative}: missing managed block")
                 for checkpoint in checkpoints:
-                    require(result.count(checkpoint) == 1,
-                            f"{scenario}/{relative}: missing or duplicated checkpoint")
+                    require(any(all(token in line for token in checkpoint) for line in block.group().splitlines()),
+                            f"{scenario}/{relative}: missing focused checkpoint route: {checkpoint}")
                 for note in protected.get(relative, ()):
                     require(note in result, f"{scenario}/{relative}: user note was lost")
             for name in ("screenshot-ui-rules.md", "r8-proguard-rules.md"):
@@ -721,10 +645,8 @@ def validate_existing_entrypoint_merge() -> None:
                 "existing module rules do not activate the RTL checkpoint")
         for path in (target / "AGENTS.md", target / "app" / "AGENTS.md"):
             merged = read(path)
-            require("新增字符串一律写入该文件" in merged and "告知用户文件路径和资源 key" in merged,
-                    f"existing rules do not activate the strings.xml storage contract: {path.name}")
-            require("同次完成目标语言的翻译或复核" in merged,
-                    f"existing rules do not activate same-task localization: {path.name}")
+            require(all(token in merged for token in ("strings.xml", "同任务覆盖实际语言", "字符串 key")),
+                    f"existing rules do not activate storage and same-task localization: {path.name}")
         require(read(target / "AGENTS" / "multilang-string-rules.md") == read(PACK_DIR / "multilang-string-rules.md"),
                 "imported string storage contract differs from the source pack")
         require(layout.read_bytes() == layout_before, "rules import unexpectedly rewrote app layout code")
@@ -771,10 +693,11 @@ def validate_global_rule_sync() -> None:
         )
         for host, (path, heading) in paths.items():
             merged = read(path)
-            require_next_step_rule(merged)
-            require_git_message_rule(merged)
-            require_branch_version_rule(merged)
-            require_skill_review_rule(merged)
+            block = importer.MARKED_SECTION_RE.search(merged)
+            require(block is not None and importer.global_rules_section(PACK_DIR) in block.group(),
+                    f"global sync did not use the global asset: {path}")
+            require(importer.BRANCH_VERSION_HEADING not in merged,
+                    f"project-only version check was copied into global rules: {path}")
             if path in seeded:
                 require(seeded[path].strip() in merged, f"existing global rules were lost: {path}")
             else:
@@ -820,19 +743,11 @@ def validate_agent_delegation_import() -> None:
         body = text.split(f"{heading}\n", 1)[1]
         return re.split(r"^## |^<!-- ANDROID_EASY_RULES_", body, maxsplit=1, flags=re.MULTILINE)[0].strip()
 
-    expected = agent_section(read(PACK_DIR / "root-AGENTS.template.md"), "root template")
-    for token in (
-        "Quick", "主 Agent", "gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra", "reasoning_effort",
-        "一次低成本的本地查询", "同类核对合并", "避免重复派发同一任务", "重新派发剩余部分",
-        "普通工程任务默认用 `gpt-6.2-sol`（`high`）",
-        "根因未明或高风险的任务从 `gpt-6.2-astra`（`xhigh`）开始",
-        "局部 UI 修复，可由同一 Terra",
-        "小型代码修复可用 `medium`",
-    ):
-        require(token in expected, f"root template: delegation rule is missing {token}")
-    require("推理强度默认用极高" not in expected, "root template: obsolete reasoning fallback")
-    require(agent_section(read(PACK_DIR / "global-AGENTS.md"), "global template") == expected,
-            "global template: delegation rule differs from root template")
+    expected = agent_section(importer.generated_agents_section(), "project managed rules")
+    global_rules = read(PACK_DIR / "global-AGENTS.md")
+    for label, rules in (("project", expected), ("global", global_rules)):
+        for token in ("批量", "独立", "宿主允许", "轻量推理", "视觉能力", "通用模型", "强推理"):
+            require(token in rules, f"{label}: delegation rule is missing decision criterion {token}")
 
     with TemporaryDirectory(prefix="android-easy-rules-delegation-") as temp:
         root = Path(temp)
@@ -872,7 +787,7 @@ def validate_agent_delegation_import() -> None:
               f"{old_managed.replace('Old imported rules.', legacy_rule)}")
         importer.sync_global_rules(PACK_DIR, ["codex"], dry_run=False, strict=True, user_home=user_home)
         merged = read(codex_rules)
-        require(agent_section(merged, "Codex") == expected, "Codex: imported delegation rule differs")
+        require(importer.global_rules_section(PACK_DIR) in merged, "Codex: sync did not use the global asset")
         require(custom_rule in merged and legacy_rule not in merged, "Codex: custom or legacy rule was mishandled")
         once = snapshot_tree(user_home)
         importer.sync_global_rules(PACK_DIR, ["codex"], dry_run=False, strict=True, user_home=user_home)
@@ -1033,6 +948,48 @@ def validate_version_checker() -> None:
         )
 
 
+def validate_downgrade_and_preservation() -> None:
+    current_marker = importer.versioned_section("Newer rules.", "99.0.0")
+    with TemporaryDirectory(prefix="android-easy-rules-downgrade-") as temp:
+        root = Path(temp)
+        for relative in ("AGENTS.md", "app/AGENTS.md", "global/AGENTS.md", "global/VERSION"):
+            target = root / relative.replace("/", "-")
+            project = target / "project"
+            home = target / "home"
+            create_fixture(project)
+            hosts = ["codex"] if relative.startswith("global/") else []
+            if relative == "global/VERSION":
+                write(home / ".android-easy-rules" / "VERSION", "99.0.0\n")
+            else:
+                path = importer.global_rule_paths(home)["codex"][0] if hosts else project / relative
+                write(path, f"{importer.MARKER_START}\n{current_marker}\n{importer.MARKER_END}\n")
+            before = snapshot_tree(target)
+            for dry_run in (True, False):
+                try:
+                    importer.import_rules(project, PACK_DIR, dry_run=dry_run, strict=True,
+                                          global_hosts=hosts, user_home=home)
+                except ValueError as error:
+                    require("Refusing AndroidEasyRules downgrade" in str(error) and "99.0.0" in str(error),
+                            f"{relative}: missing version conflict in error")
+                else:
+                    raise AssertionError(f"{relative}: lower version was accepted")
+                require(snapshot_tree(target) == before, f"{relative}: downgrade changed files")
+
+        path = root / "byte-preservation" / "AGENTS.md"
+        old = importer.versioned_section("Older rules.", "0.6.3")
+        block = f"{importer.MARKER_START}\n{old}\n{importer.MARKER_END}".replace("\n", "\r\n").encode()
+        prefix = b"\xef\xbb\xbf# Handwritten\r\n\r\nKeep this line.  \r\n"
+        suffix = b"\r\nKeep this note as written.\r\n"
+        path.parent.mkdir()
+        path.write_bytes(prefix + block + suffix)
+        importer.merge_marked_file(path, "# unused", importer.versioned_section("Updated.", EXPECTED_RULES_VERSION), False)
+        merged = path.read_bytes()
+        require(merged.startswith(prefix) and merged.endswith(suffix), "marker replacement changed handwritten bytes")
+        require(b"\n" not in merged.replace(b"\r\n", b""), "marker replacement changed the newline style")
+        importer.merge_marked_file(path, "# unused", importer.versioned_section("Updated.", EXPECTED_RULES_VERSION), False)
+        require(path.read_bytes() == merged, "byte-preserving reimport was not idempotent")
+
+
 def validate_multidimension_flavor_import() -> None:
     with TemporaryDirectory(prefix="android-easy-rules-multidim-") as temp:
         target = Path(temp)
@@ -1060,14 +1017,14 @@ def health_report() -> tuple[int, str]:
             "热点页面索引模板" in read(PACK_DIR / "MEMORY.template.md"),
             "截图识别提效" in read(PACK_DIR / "screenshot-ui-rules.md"),
             "编译速度优化" in read(PACK_DIR / "testing-build-rules.md"),
-            "A+" in importer.generated_agents_section(),
-            "苏格拉底式提问" in importer.generated_agents_section(),
+            "A+ 仅代表结构和分发" in read(PACK_DIR / "root-AGENTS.template.md"),
+            "写入默认方案确认" in importer.generated_agents_section(),
             "reasoning-playbooks.md" not in importer.generated_agents_section(),
             "隐藏天赋探索" in read(PACK_DIR / "reasoning-playbooks.md"),
             set(importer.GLOBAL_HOSTS) == {"codex", "claude", "workbuddy"},
             read(PACK_DIR / "VERSION").strip() == EXPECTED_RULES_VERSION,
             (SCRIPT_DIR / "check_android_easy_rules_version.py").is_file(),
-            "AndroidEasyRules 版本提醒" in read(PACK_DIR / "global-AGENTS.md"),
+            "分支实际变更后" in importer.generated_agents_section(),
             "@./AGENTS.md" in importer.gemini_entry(),
             "@../AGENTS.md" in importer.copilot_entry(),
         ]
@@ -1093,6 +1050,7 @@ def main() -> int:
     validate_existing_entrypoint_merge()
     validate_global_rule_sync()
     validate_agent_delegation_import()
+    validate_downgrade_and_preservation()
     validate_version_checker()
     validate_multidimension_flavor_import()
     score, grade = health_report()

@@ -26,7 +26,7 @@
 - 模板中的占位符必须替换为目标项目实际信息。
 - 不要把源项目名称、源分支名、源包名、源 flavor、具体业务索引或品牌资源写入其他项目，除非目标项目确实使用它们。
 - `reasoning-playbooks.md` 仅供插件内独立 Skill 使用，不随项目规则包导入，也不进入个人全局规则。
-- 规则包版本以 `VERSION` 中的严格 SemVer 为准；项目和个人全局规则的 AndroidEasyRules 标记段必须写入同一版本注释。
+- 规则包使用 `VERSION` 中的严格 SemVer。项目标记段来自 `project-managed-rules.md`，新项目根的其他部分来自 `root-AGENTS.template.md`。来源比目标项目、模块或本次所选全局规则旧时，导入在写入前停止。
 - 普通项目导入不得写入用户级版本检查器；只有用户显式传入 `--global-hosts` 时，才同步 `~/.android-easy-rules/check_version.py` 和本机 `VERSION`。
 - 版本检查只提醒、不自动更新；远端检查失败时继续使用本机或历史缓存，不阻断当前任务。
 
