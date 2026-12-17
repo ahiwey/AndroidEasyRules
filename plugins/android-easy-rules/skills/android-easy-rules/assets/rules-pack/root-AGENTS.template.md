@@ -23,7 +23,7 @@
 | 范围不明、需要确认业务入口 | `MEMORY.md` |
 <填写上下文路由>
 | 布局、导航方向、阿拉伯语 RTL | [RTL](AGENTS/rtl-layout-rules.md) |
-| 截图、弹框、选择器、设计还原 | [UI](AGENTS/screenshot-ui-rules.md)，多页设计任务优先用已安装的 Lanhu Skill |
+| 截图、弹框、选择器、设计还原 | [UI](AGENTS/screenshot-ui-rules.md)，先查项目 UI 差异文档，多页设计任务优先用已安装的 Lanhu Skill |
 | 图片、切图、drawable | [图片资源](AGENTS/image-resource-rules.md) |
 | Canvas、自定义 View、图表 | [图表和自绘](AGENTS/custom-view-chart-rules.md) |
 | 解耦构建、日志、视觉与设备验证 | [测试规则](AGENTS/testing-build-rules.md)，按需用 android-fast-workflow |

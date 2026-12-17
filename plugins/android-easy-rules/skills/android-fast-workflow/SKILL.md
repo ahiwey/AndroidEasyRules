@@ -20,7 +20,7 @@ Own routing, scope and verification selection. Lanhu owns design interpretation 
 
 | Trigger | Owner / focused rule |
 | --- | --- |
-| Lanhu/local design directories or multiple pages/states | Available `lanhu-android-fast-workflow`; only needed screenshot/resource/chart rules |
+| Lanhu/local design directories or multiple pages/states | Check the project UI decision log by entry and state. Use available `lanhu-android-fast-workflow` and project screenshot rules. For multi-page decisions still open after both sources, offer per-issue screenshots and separate chats once. Wait for explicit choices. |
 | Local screenshot delta | `AGENTS/screenshot-ui-rules.md` |
 | Images/icons/shared resources | `AGENTS/image-resource-rules.md` |
 | Canvas/charts | `AGENTS/custom-view-chart-rules.md` |
