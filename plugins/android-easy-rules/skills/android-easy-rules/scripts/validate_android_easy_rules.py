@@ -15,7 +15,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 SKILL_DIR = SCRIPT_DIR.parent
 PLUGIN_SKILLS_DIR = SKILL_DIR.parent
 PACK_DIR = SKILL_DIR / "assets" / "rules-pack"
-EXPECTED_RULES_VERSION = "0.8.2"
+EXPECTED_RULES_VERSION = "0.8.3"
 EXPECTED_RULES_VERSION_MARKER = f"<!-- ANDROID_EASY_RULES_VERSION: {EXPECTED_RULES_VERSION} -->"
 sys.path.insert(0, str(SCRIPT_DIR))
 import import_android_easy_rules as importer  # noqa: E402
@@ -177,6 +177,8 @@ def validate_static_pack() -> None:
     for token in ("只读可直接", "用户说“直接做”", "写入任务默认先给方案", "按需读专项", "新增键、值和用途",
                   "未获授权不运行 Paparazzi", "不探测、安装或操作设备", "1–3 条", "最多 5 条", "各限 20 字"):
         require(token in global_rules, f"global fallback contract is missing {token}")
+    for label, rules in (("global", global_rules), ("project", managed_rules)):
+        require(rules.count("$code-review") == 1, f"{label}: expected one code-review trigger")
     for label, rules in (("global", global_rules), ("project", managed_rules), ("testing", testing_rules)):
         for token in ("历史版本 Bug", "目标 App", "Git 发布 Tag", "忽略未打 Tag 的中间版本"):
             require(token in rules, f"{label}: historical App version rule is missing {token}")
@@ -271,7 +273,7 @@ def validate_static_pack() -> None:
 
     plugin = json.loads(read(SKILL_DIR.parent.parent / ".codex-plugin" / "plugin.json"))
     require(plugin["name"] == "android-easy-rules", "plugin name is inconsistent")
-    require(plugin["version"] == "0.8.2", "expected plugin version 0.8.2")
+    require(plugin["version"] == "0.8.3", "expected plugin version 0.8.3")
     require("./skills/" in plugin["skills"], "plugin skills path is missing")
     require(plugin["interface"]["defaultPrompt"], "plugin default prompt is empty")
     require("常见Prompt" in plugin["interface"]["defaultPrompt"], "plugin menu entry is missing")
