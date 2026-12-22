@@ -15,7 +15,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 SKILL_DIR = SCRIPT_DIR.parent
 PLUGIN_SKILLS_DIR = SKILL_DIR.parent
 PACK_DIR = SKILL_DIR / "assets" / "rules-pack"
-EXPECTED_RULES_VERSION = "0.8.1"
+EXPECTED_RULES_VERSION = "0.8.2"
 EXPECTED_RULES_VERSION_MARKER = f"<!-- ANDROID_EASY_RULES_VERSION: {EXPECTED_RULES_VERSION} -->"
 sys.path.insert(0, str(SCRIPT_DIR))
 import import_android_easy_rules as importer  # noqa: E402
@@ -175,8 +175,11 @@ def validate_static_pack() -> None:
         require(not re.search(r"\bgpt-\d", content, flags=re.IGNORECASE), f"{owner}: model routing pins a model version")
         require("每个新任务" not in content and "新任务首轮" not in content, f"{owner}: routine version checks returned")
     for token in ("只读可直接", "用户说“直接做”", "写入任务默认先给方案", "按需读专项", "新增键、值和用途",
-                  "未获授权不运行 Paparazzi", "不探测、安装或操作设备"):
+                  "未获授权不运行 Paparazzi", "不探测、安装或操作设备", "1–3 条", "最多 5 条", "各限 20 字"):
         require(token in global_rules, f"global fallback contract is missing {token}")
+    for label, rules in (("global", global_rules), ("project", managed_rules), ("testing", testing_rules)):
+        for token in ("历史版本 Bug", "目标 App", "Git 发布 Tag", "忽略未打 Tag 的中间版本"):
+            require(token in rules, f"{label}: historical App version rule is missing {token}")
 
     reasoning_methods = (
         "苏格拉底式提问",
@@ -268,7 +271,7 @@ def validate_static_pack() -> None:
 
     plugin = json.loads(read(SKILL_DIR.parent.parent / ".codex-plugin" / "plugin.json"))
     require(plugin["name"] == "android-easy-rules", "plugin name is inconsistent")
-    require(plugin["version"] == "0.8.1", "expected plugin version 0.8.1")
+    require(plugin["version"] == "0.8.2", "expected plugin version 0.8.2")
     require("./skills/" in plugin["skills"], "plugin skills path is missing")
     require(plugin["interface"]["defaultPrompt"], "plugin default prompt is empty")
     require("常见Prompt" in plugin["interface"]["defaultPrompt"], "plugin menu entry is missing")
@@ -417,7 +420,8 @@ def require_managed_project_rules(rules: str) -> None:
                  "优化提示词", "先采访我", "先给方案", "范围扩大时先确认"),
         importer.THREAD_TITLE_HEADING: ("[模块] 问题描述", "⏳", "仅在标题需变更时设置并回读"),
         importer.GIT_MESSAGE_HEADING: ("未提交的内容", "git信息", "只读 Git", "暂存、未暂存",
-                                     "未忽略的未跟踪", "一条中文提交信息", "App/SDK 版本号"),
+                                     "未忽略的未跟踪", "一条中文提交信息", "App/SDK 版本号",
+                                     "1–3 条", "最多 5 条", "各限 20 字"),
         importer.BRANCH_VERSION_HEADING: ("分支实际变更后", "失败或分支未变时跳过", "check_version.py",
                                          "status=notify", "不自动拉取或导入"),
         importer.SKILL_REVIEW_HEADING: ("最多复盘一次", "可归因", "验证副本", "现行、候选、禁用", "独立用例"),
