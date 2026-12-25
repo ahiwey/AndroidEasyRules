@@ -32,7 +32,7 @@
 
 ## 导入前必须收集的信息
 
-优先用 CodeGraph 和轻量文件读取收集：
+直接读取已知配置文件，用 `rg` 定向查找其余信息。业务入口不明时，先按关键词检索已有的 `MEMORY.md`。
 
 - 当前项目根目录、当前分支、工作区状态。
 - `settings.gradle` / `settings.gradle.kts` 中启用的模块。
@@ -58,8 +58,8 @@
    - BLE/设备 SDK：`ble-module-AGENTS.template.md`
    - Chat UI：`chatkit-module-AGENTS.template.md`
    - skin/theme：`skin-support-module-AGENTS.template.md`
-6. 生成或合并根 `AGENTS.md`。
-7. 生成或合并 `MEMORY.md`。
+6. 生成或合并根 `AGENTS.md`，通过项目标记段统一更新定位规则。
+7. 生成或合并 `MEMORY.md`。升级时只迁移能确认来自旧模板的定位条款，保留项目手写规则和业务索引。
 8. 给重要模块生成或合并模块级 `AGENTS.md`。
 9. 保留独立规则文件到目标项目的 `AGENTS/` 目录：
    - `commit-migration-rules.md`
@@ -89,9 +89,9 @@
 根 `AGENTS.md` 应包含：
 
 - 沟通语言和协作偏好。
-- 已知页面或资源时定向用 `rg`，范围不明时先查 `MEMORY.md` 的定位规则。
+- 已知路径直接读取，已知符号或资源用 `rg`，业务入口不明时按关键词或别名查 `MEMORY.md`。
 - 模块级 `AGENTS.md` 优先规则。
-- CodeGraph 与 `rg` 的使用边界。
+- 分析调用链和影响范围时，用 `rg` 定位定义与引用，再读源码核实。
 - 截图/UI/图片资源规则入口。
 - commit/branch 迁移规则入口，明确使用 `$commit-migration`。
 - 录音 SDK/AAR、多语言文案、平台集成和 R8/ProGuard 规则入口。

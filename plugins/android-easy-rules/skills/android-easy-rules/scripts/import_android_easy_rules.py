@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import re
 import shutil
 from pathlib import Path
@@ -129,9 +130,84 @@ def ensure_verification_gitignore(target: Path, dry_run: bool) -> None:
     print(f"[write] append /testdocs/ to {path}")
 
 
+def migrate_lookup_rules(prefix: str, template: str) -> str:
+    """Replace only exact, previously shipped routing text before the managed block."""
+    # SHA-256 prefixes of complete UTF-8 lines or sections (LF, no final newline).
+    # Sources: root-AGENTS, BLE and MEMORY templates at 6ff442e, dd3ef8d, f7ebca8,
+    # abb14c6 and 7e702c9. A project edit, even to the tool name alone, must survive.
+    def fingerprint(text: str) -> str:
+        return hashlib.sha256(text.encode("utf-8")).hexdigest()[:24]
+
+    def template_line(start: str) -> str:
+        return next((line for line in template.splitlines() if line.startswith(start)), "")
+
+    # The earliest importer wrote these templates without a managed block.
+    root = template.startswith("# AGENTS.md\n")
+    if template.startswith("# MEMORY.md\n") and "- 本文件是项目业务与目录索引，用来减少 AI 每次全量扫描项目。" in prefix:
+        replacements = {
+            "## 使用规则": {
+                "a1e835367159654e97604180": template_line("- 定位范围不明时"),
+                "6ecc0e5780f90240662bd9e4": template_line("- 找到候选目录后"),
+                "6bf23730da186fe7c863e819": template_line("- 实现与构建信息"),
+            },
+        }
+    elif template.startswith("# BLE Module AGENTS.md\n") and "- 本模块是设备 BLE 通信和本地 SDK 集成模块。" in prefix:
+        replacements = {
+            "## BLE 规则": {"8e722a78b51d75264bfa4c25": template_line("- 修改连接、扫描、重连")},
+        }
+    elif root and ("1. 读取本文件，确认项目级规则和禁止事项。" in prefix or
+                   "- 本文件承载项目规则，`MEMORY.md` 只记录业务入口" in prefix):
+        check_source = "4. 用 `rg` 定位定义与引用，阅读相关源码核实调用链和影响范围。"
+        route = template_line("| 调用链、影响范围 |")
+        replacements = {
+            "## 项目入口": {"989e46f5c256984cebf714b4": template_line("- 已知路径直接读取")},
+            "## 会话启动流程": {
+                "3719e4e6e260309b56662bd9": "2. 业务入口不明时，按关键词或别名检索 `MEMORY.md`。",
+                "aff375c2bcfa936648642e1a": check_source,
+                "2d91461774ae52ab12f060be": check_source,
+                "5c538533546e8e0058f7cd35": check_source,
+                "604e751f6d5d96ada14392d9": check_source,
+                "225a5b45c7c61c5a3a5f1c9e": "按任务范围查证，避免全量扫描仓库。",
+            },
+            "## 上下文与验证效率": {
+                "65f27698a827764460d2893e": None,  # Redundant search restrictions.
+                "7c1d216cc21892e4ac112c52": None,  # Extra lookup for a known fix.
+                "48843dbf9a13b0cfe4af0b75": None,  # Missing tool notifications.
+                "3938bd32139cbbc8265db41b": None,
+            },
+            "## 上下文路由": {
+                "9bafc47b15fea92e9dc1e87a": route,
+                "0ab9913ae5d0f74c054c6c16": route,
+            },
+        }
+    else:
+        return prefix
+
+    output = []
+    for part in re.split(r"(?m)(?=^## )", prefix):
+        heading = part.partition("\n")[0].rstrip("\r")
+        if root and heading.endswith(" 规则"):
+            # The two old command reference sections can only be retired intact.
+            if fingerprint(part.replace("\r\n", "\n").rstrip("\n")) in {
+                "4643cad0710b724de717b9d7", "b354f04af9f8281070eb395a"
+            }:
+                continue
+        changes = replacements.get(heading)
+        if not changes:
+            output.append(part)
+            continue
+        for line in part.splitlines(keepends=True):
+            content = line.rstrip("\r\n")
+            replacement = changes.get(fingerprint(content), content)
+            if replacement is not None:
+                output.append((replacement or content) + line[len(content):])
+    return "".join(output)
+
+
 def merge_marked_file(path: Path, generated: str, section: str, dry_run: bool,
                       *, retire_legacy_delegation: bool = False,
-                      retire_legacy_title_section: bool = False) -> None:
+                      retire_legacy_title_section: bool = False,
+                      migrate_lookup: bool = False) -> None:
     if not path.exists():
         marked = f"{MARKER_START}\n{section.rstrip()}\n{MARKER_END}"
         write_text(path, generated.rstrip() + "\n\n" + marked + "\n", dry_run)
@@ -142,8 +218,10 @@ def merge_marked_file(path: Path, generated: str, section: str, dry_run: bool,
     newline = "\r\n" if "\r\n" in original else "\n"
     marked = newline.join((MARKER_START, section.rstrip().replace("\n", newline), MARKER_END))
     existing_marker = MARKED_SECTION_RE.search(original)
+    prefix = original[:existing_marker.start()] if existing_marker else original
+    if migrate_lookup:
+        prefix = migrate_lookup_rules(prefix, generated)
     if existing_marker:
-        prefix = original[:existing_marker.start()]
         block = existing_marker.group()
         if retire_legacy_delegation and DELEGATION_HEADING not in block:
             # Match the old template context so hand-written rules outside the marker survive.
@@ -156,8 +234,8 @@ def merge_marked_file(path: Path, generated: str, section: str, dry_run: bool,
         suffix = MARKED_SECTION_RE.sub("", original[existing_marker.end():])
         merged = prefix + marked + suffix
     else:
-        separator = newline if original.endswith(newline) else newline * 2
-        merged = original + separator + marked + newline
+        separator = newline if prefix.endswith(newline) else newline * 2
+        merged = prefix + separator + marked + newline
     if merged != original:
         write_text(path, merged, dry_run)
 
@@ -835,6 +913,7 @@ def copy_module_rules(
                     rules_version,
                 ),
                 dry_run,
+                migrate_lookup=template_name == "ble-module-AGENTS.template.md",
             )
 
 
@@ -990,6 +1069,7 @@ def import_rules(
         dry_run,
         retire_legacy_delegation=DELEGATION_HEADING in root_section,
         retire_legacy_title_section=THREAD_TITLE_HEADING in root_section,
+        migrate_lookup=True,
     )
     merge_thin_entrypoint(target / "CLAUDE.md", claude_entry(), dry_run)
     merge_thin_entrypoint(target / "GEMINI.md", gemini_entry(), dry_run)
@@ -1000,7 +1080,8 @@ def import_rules(
         dry_run,
         create_if_missing=False,
     )
-    merge_marked_file(target / "MEMORY.md", memory_template, generated_memory_section(values), dry_run)
+    merge_marked_file(target / "MEMORY.md", memory_template, generated_memory_section(values), dry_run,
+                      migrate_lookup=True)
     copy_rule_files(rules_pack, target, dry_run)
     copy_module_rules(rules_pack, target, app_module, values, rules_version, dry_run)
     sync_global_rules(

@@ -36,8 +36,8 @@
 
 ## 工具规则
 
-- 固定文本、文件名、规则内容和配置字段使用 `rg` 或直接读取文件。
-- 结构性代码问题优先使用 CodeGraph；如果 `.codegraph/` 不存在且工具提示未初始化，询问用户是否运行 `codegraph init -i`。
+- 已知路径时直接读取目标片段，已知符号、文件名、固定文本或配置字段时用 `rg` 定向查找。业务入口不明时，按关键词或别名检索项目已有的 `MEMORY.md`。
+- 分析调用链和影响范围时，用 `rg` 定位定义与引用，阅读相关源码核实。索引缺失或过期时，先查证当前实现，再补正对应条目。
 - 本工作区要求 shell 命令加 `rtk` 前缀。
 - PowerShell 内置命令使用 `rtk powershell -NoProfile -Command "..."`，不要直接写 `rtk Get-Content` 或 `rtk Get-ChildItem`。
 

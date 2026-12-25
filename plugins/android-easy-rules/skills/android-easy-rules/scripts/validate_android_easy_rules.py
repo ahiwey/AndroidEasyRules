@@ -15,7 +15,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 SKILL_DIR = SCRIPT_DIR.parent
 PLUGIN_SKILLS_DIR = SKILL_DIR.parent
 PACK_DIR = SKILL_DIR / "assets" / "rules-pack"
-EXPECTED_RULES_VERSION = "0.8.3"
+EXPECTED_RULES_VERSION = "0.8.4"
 EXPECTED_RULES_VERSION_MARKER = f"<!-- ANDROID_EASY_RULES_VERSION: {EXPECTED_RULES_VERSION} -->"
 sys.path.insert(0, str(SCRIPT_DIR))
 import import_android_easy_rules as importer  # noqa: E402
@@ -223,6 +223,9 @@ def validate_static_pack() -> None:
 
     require("Quick 默认预算" in root_rules, "Quick execution budget is missing")
     require("用户称呼与索引对齐" in root_rules, "index naming alignment rule is missing")
+    for token in ("已知路径直接读取", "按关键词或别名检索 `MEMORY.md`", "用 `rg` 定位定义与引用", "查证源码后补正"):
+        require(token in root_rules, f"project lookup guidance is missing: {token}")
+    require("实现与构建信息以当前源码和 Gradle 配置为准" in memory_template, "index lacks source verification")
     require("android-fast-workflow" in root_rules, "fast workflow skill routing is missing")
     require("状态 × 事件 × 期望输出" in root_rules, "state transition matrix rule is missing")
     require("返工信号" in root_rules, "project rework evidence loop is missing")
@@ -273,7 +276,7 @@ def validate_static_pack() -> None:
 
     plugin = json.loads(read(SKILL_DIR.parent.parent / ".codex-plugin" / "plugin.json"))
     require(plugin["name"] == "android-easy-rules", "plugin name is inconsistent")
-    require(plugin["version"] == "0.8.3", "expected plugin version 0.8.3")
+    require(plugin["version"] == EXPECTED_RULES_VERSION, f"expected plugin version {EXPECTED_RULES_VERSION}")
     require("./skills/" in plugin["skills"], "plugin skills path is missing")
     require(plugin["interface"]["defaultPrompt"], "plugin default prompt is empty")
     require("常见Prompt" in plugin["interface"]["defaultPrompt"], "plugin menu entry is missing")
@@ -418,6 +421,7 @@ def require_managed_project_rules(rules: str) -> None:
     require(importer.generated_agents_section() in managed, "project rules differ from the canonical managed asset")
     require(len(managed.encode("utf-8")) <= 5_000, "project managed block exceeds its total budget")
     contracts = {
+        "项目定位": ("入口不明查 `MEMORY.md`", "调用链用 `rg` 查引用并读源码核实"),
         "任务授权": ("只读任务直接查证", "写入默认方案确认", "Quick", "直接做",
                  "优化提示词", "先采访我", "先给方案", "范围扩大时先确认"),
         importer.THREAD_TITLE_HEADING: ("[模块] 问题描述", "⏳", "仅在标题需变更时设置并回读"),
@@ -544,13 +548,27 @@ def validate_legacy_marker_upgrade() -> None:
             f"{importer.MARKER_END}\n"
         )
         write(target / "AGENTS.md", existing)
+        # The first importer generated an unmarked index. Keep handwritten entries
+        # and similar text outside its usage section byte-for-byte.
+        intro = "# MEMORY.md\n\n## 使用规则\n\n- 本文件是项目业务与目录索引，用来减少 AI 每次全量扫描项目。\n"
+        old_lookup = "- 处理具体任务前，先在本文件检索业务关键词、模块名、页面名、协议名、资源名或错误现象。\n"
+        notes = "- 项目专用定位规则。  \n\n## 业务索引\n\n| 用户别名 | Entry.kt |\n" + old_lookup
+        index = target / "MEMORY.md"
+        index.write_text(intro + old_lookup + notes, encoding="utf-8-sig", newline="\r\n")
         write(
             target / "app" / "AGENTS.md",
             "# Existing app notes\n\nKeep app-specific notes.\n\n"
             f"{importer.MARKER_START}\n<!-- ANDROID_EASY_RULES_VERSION: 0.6.3 -->\n"
             f"Old app rules\n{importer.MARKER_END}\n",
         )
+        before = snapshot_tree(target)
+        importer.import_rules(target, PACK_DIR, dry_run=True, strict=True)
+        require(before == snapshot_tree(target), "legacy lookup dry-run changed the project")
         importer.import_rules(target, PACK_DIR, dry_run=False, strict=True)
+        new_lookup = next(line for line in read(PACK_DIR / "MEMORY.template.md").splitlines()
+                          if line.startswith("- 定位范围不明时"))
+        expected = (intro + new_lookup + "\n" + notes).replace("\n", "\r\n").encode("utf-8-sig")
+        require(index.read_bytes().startswith(expected), "legacy index migration changed project notes or formatting")
         merged = read(target / "AGENTS.md")
         require("Keep this project-specific rule." in merged, "legacy user rules were lost")
         require_managed_project_rules(merged)
