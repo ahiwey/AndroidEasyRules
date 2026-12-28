@@ -1,7 +1,7 @@
 ## AndroidEasyRules 导入补充
 
 - 宿主仅引用项目 `AGENTS.md`，用户及就近规则优先。只读任务直接查证。写入默认方案确认，目标、改法、影响及验收明确的 Quick 或“直接做”除外。改前说明文件、行为及验证，范围扩大时先确认。
-- `先采访我`先问等答，`先给方案`提案后等确认。`优化提示词`只给正文，`优化并出方案`追加方案等确认。优先 prompt-optimizer，否则读 `AGENTS/karpathy-guidelines.md`。确认后实施并验证。
+- `先采访我`先问等答，`先给方案`等确认。`优化提示词`只给正文，`优化并出方案`附方案等确认。优先 prompt-optimizer，否则读 `AGENTS/karpathy-guidelines.md`。确认后实施并验证。
 - 入口不明查 `MEMORY.md`，调用链用 `rg` 查引用并读源码核实。
 - 每轮改完代码用 `$code-review` 按改前 `HEAD` 和需求只审本轮。
 
